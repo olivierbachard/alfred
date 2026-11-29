@@ -2,6 +2,7 @@ import inspect
 from collections.abc import Callable
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
+from pydantic.json_schema import GenerateJsonSchema
 
 
 class ToolError(Exception):
@@ -19,15 +20,37 @@ class Tool(BaseModel):
     arguments: type[BaseModel]
 
 
+class ToolGenerateJsonSchema(GenerateJsonSchema):
+    """Generate JSON schemas without the `title` annotations.
+
+    The titles repeat the field names, so the model gains nothing from them and they cost tokens on every call.
+    """
+
+    def field_title_should_be_set(self, schema) -> bool:
+        return False
+
+    def generate(self, schema, mode="validation"):
+        json_schema = super().generate(schema, mode=mode)
+        json_schema.pop("title", None)
+        return json_schema
+
+
 class ToolRegistry:
     def __init__(self):
         self.tools: dict[str, Tool] = {}
 
-    def register(self, name: str, tool: Tool):
-        if name in self.tools:
-            raise ToolRegistrationError(f"Tool with name {name} is already registered")
+    def register(self, tool: Tool):
+        if not isinstance(tool, Tool):
+            raise ToolRegistrationError(
+                f"tool is not of type 'Tool' : {type(tool).__name__}"
+            )
 
-        self.tools[name] = tool
+        if tool.name in self.tools:
+            raise ToolRegistrationError(
+                f"Tool with name {tool.name} is already registered"
+            )
+
+        self.tools[tool.name] = tool
 
     def get_tool(self, name: str) -> Tool | None:
         return self.tools.get(name)
@@ -39,7 +62,9 @@ class ToolRegistry:
                 {
                     "name": t.name,
                     "description": t.description,
-                    "parameters": t.arguments.model_json_schema(),
+                    "parameters": t.arguments.model_json_schema(
+                        schema_generator=ToolGenerateJsonSchema
+                    ),
                 }
             )
 
@@ -65,12 +90,7 @@ class ToolRegistry:
         try:
             return tool.func(**validated_args.model_dump())
         except Exception as e:
-            raise ToolError(
-                f"Tool '{tool_name}' failed with {type(e).__name__}"
-            ) from e
-
-
-registry = ToolRegistry()
+            raise ToolError(f"Tool '{tool_name}' failed with {type(e).__name__}") from e
 
 
 def create_model_from_signature(func: Callable) -> type[BaseModel]:
@@ -93,28 +113,17 @@ def create_model_from_signature(func: Callable) -> type[BaseModel]:
     return model
 
 
-def tool(f):
-    doc = inspect.getdoc(f)
-    if not doc:
-        raise ToolRegistrationError(f"Missing docstring for function {f.__name__}")
+def tool(registry: ToolRegistry):
+    def tool_f(f):
+        doc = inspect.getdoc(f)
+        if not doc:
+            raise ToolRegistrationError(f"Missing docstring for function {f.__name__}")
 
-    first_paragraph: str = doc.split("\n\n")[0]
+        first_paragraph: str = doc.split("\n\n")[0]
 
-    m = create_model_from_signature(f)
-    _tool = Tool(name=f.__name__, description=first_paragraph, func=f, arguments=m)
-    registry.register(f.__name__, _tool)
-    return f
+        m = create_model_from_signature(f)
+        _tool = Tool(name=f.__name__, description=first_paragraph, func=f, arguments=m)
+        registry.register(_tool)
+        return f
 
-
-@tool
-def add(a: int, b: int) -> int:
-    """Add two integers
-
-    Args:
-        a (int): integer A
-        b (int): integer B
-
-    Returns:
-        int: the sum of integer A and B
-    """
-    return a + b
+    return tool_f
