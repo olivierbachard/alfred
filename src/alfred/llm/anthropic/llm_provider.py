@@ -10,7 +10,14 @@ from anthropic.types import (
     UserMessageParam,
 )
 
-from alfred.core.llm import ChatResponse, LLMError, Message, MessageRole, StreamChunk
+from alfred.core.llm import (
+    ChatResponse,
+    LLMError,
+    Message,
+    MessageRole,
+    StreamChunk,
+    ToolSchema,
+)
 
 
 class AnthropicProvider:
@@ -19,7 +26,9 @@ class AnthropicProvider:
         self._client = Anthropic(api_key=api_key)
         self._max_tokens = max_tokens
 
-    def chat(self, messages: list[Message]) -> ChatResponse:
+    def chat(
+        self, messages: list[Message], tools: list[ToolSchema] | None = None
+    ) -> ChatResponse:
         try:
             system_message, input_messages = self._parse_messages(messages)
 

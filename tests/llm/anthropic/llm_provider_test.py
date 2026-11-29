@@ -4,9 +4,7 @@ import anthropic
 import httpx2
 import pytest
 from anthropic.resources.messages import Messages
-from anthropic.types import (
-    Message as AnthropicMessage,
-)
+from anthropic.types import Message as AnthropicMessage
 from anthropic.types import (
     MessageDeltaUsage,
     RawContentBlockDeltaEvent,
