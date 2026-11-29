@@ -4,7 +4,7 @@ from collections.abc import Iterator
 import httpx
 from pydantic import ValidationError
 
-from alfred.llm.base import ChatResponse, LLMError, Message, StreamChunk
+from alfred.core.llm import ChatResponse, LLMError, Message, StreamChunk
 from alfred.llm.openai_compat.models import STREAM_DONE_TOKEN, OpenaiChatResponse
 
 

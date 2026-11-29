@@ -2,8 +2,8 @@ import typer
 
 from alfred.agent.conversation import Conversation
 from alfred.config import ConfigError, get_config
+from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
-from alfred.llm.base import ChatResponse, LLMError, LLMProvider, Message
 from alfred.llm.openai_compat.llm_provider import OpenAICompatProvider
 
 app = typer.Typer()

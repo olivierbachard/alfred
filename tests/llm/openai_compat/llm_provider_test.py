@@ -5,7 +5,7 @@ import httpx
 import pytest
 
 from alfred.agent.conversation import Conversation
-from alfred.llm.base import LLMError, Message
+from alfred.core.llm import LLMError, Message
 from alfred.llm.openai_compat.llm_provider import OpenAICompatProvider
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures"

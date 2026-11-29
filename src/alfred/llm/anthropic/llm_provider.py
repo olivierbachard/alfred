@@ -10,7 +10,7 @@ from anthropic.types import (
     UserMessageParam,
 )
 
-from alfred.llm.base import ChatResponse, LLMError, Message, MessageRole, StreamChunk
+from alfred.core.llm import ChatResponse, LLMError, Message, MessageRole, StreamChunk
 
 
 class AnthropicProvider:

@@ -19,8 +19,8 @@ from anthropic.types import (
 )
 from anthropic.types.raw_message_delta_event import Delta as RawMessageDelta
 
+from alfred.core.llm import LLMError, Message, MessageRole
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
-from alfred.llm.base import LLMError, Message, MessageRole
 
 
 def make_rsp_message(rsp_text: str) -> AnthropicMessage:
