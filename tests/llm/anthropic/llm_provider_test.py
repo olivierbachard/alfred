@@ -4,9 +4,7 @@ import anthropic
 import httpx2
 import pytest
 from anthropic.resources.messages import Messages
-from anthropic.types import (
-    Message as AnthropicMessage,
-)
+from anthropic.types import Message as AnthropicMessage
 from anthropic.types import (
     MessageDeltaUsage,
     RawContentBlockDeltaEvent,
@@ -19,8 +17,8 @@ from anthropic.types import (
 )
 from anthropic.types.raw_message_delta_event import Delta as RawMessageDelta
 
+from alfred.core.llm import LLMError, Message, MessageRole, ToolSchema
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
-from alfred.llm.base import LLMError, Message, MessageRole
 
 
 def make_rsp_message(rsp_text: str) -> AnthropicMessage:
@@ -80,6 +78,28 @@ class TestChat:
         assert response.input_tokens == 10
         assert response.output_tokens == 5
         assert response.finish_reason == "end_turn"
+
+    def test_chat_raises_when_given_tools(self, create_rsp_messages):
+        sut = build_sut("my_api_key")
+        tools = [
+            ToolSchema(
+                name="add",
+                description="Add two integers",
+                parameters={"type": "object", "properties": {}},
+            )
+        ]
+
+        with pytest.raises(LLMError, match="Tool calling is not supported yet"):
+            sut.chat(make_valid_input_messages(), tools=tools)
+
+        create_rsp_messages.assert_not_called()
+
+    def test_chat_accepts_an_empty_tools_list(self, create_rsp_messages):
+        sut = build_sut("my_api_key")
+
+        response = sut.chat(make_valid_input_messages(), tools=[])
+
+        assert response.content == "Paris"
 
     def test_chat_catch_APIConnectionError(self, create_rsp_messages):
         req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")

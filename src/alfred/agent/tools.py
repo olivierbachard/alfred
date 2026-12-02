@@ -4,6 +4,8 @@ from collections.abc import Callable
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 from pydantic.json_schema import GenerateJsonSchema
 
+from alfred.core.llm import ToolSchema
+
 
 class ToolError(Exception):
     pass
@@ -55,17 +57,17 @@ class ToolRegistry:
     def get_tool(self, name: str) -> Tool | None:
         return self.tools.get(name)
 
-    def schemas(self) -> list[dict]:
-        output = []
+    def schemas(self) -> list[ToolSchema]:
+        output: list[ToolSchema] = []
         for t in self.tools.values():
             output.append(
-                {
-                    "name": t.name,
-                    "description": t.description,
-                    "parameters": t.arguments.model_json_schema(
+                ToolSchema(
+                    name=t.name,
+                    description=t.description,
+                    parameters=t.arguments.model_json_schema(
                         schema_generator=ToolGenerateJsonSchema
                     ),
-                }
+                )
             )
 
         return output

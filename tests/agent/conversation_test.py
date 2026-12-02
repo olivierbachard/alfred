@@ -1,7 +1,7 @@
 import unittest
 
 from alfred.agent.conversation import Conversation
-from alfred.llm.base import MessageRole
+from alfred.core.llm import MessageRole
 
 
 class ConversationTestCase(unittest.TestCase):

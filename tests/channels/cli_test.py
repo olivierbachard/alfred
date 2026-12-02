@@ -3,7 +3,7 @@ from collections.abc import Iterable
 from typer.testing import CliRunner
 
 from alfred.channels import cli
-from alfred.llm.base import LLMError, Message, MessageRole, StreamChunk
+from alfred.core.llm import LLMError, Message, MessageRole, StreamChunk
 
 runner = CliRunner()
 

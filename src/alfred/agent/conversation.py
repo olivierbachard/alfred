@@ -1,4 +1,4 @@
-from alfred.llm.base import Message, MessageRole
+from alfred.core.llm import Message, MessageRole
 
 
 class Conversation:

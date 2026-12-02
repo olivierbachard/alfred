@@ -10,7 +10,14 @@ from anthropic.types import (
     UserMessageParam,
 )
 
-from alfred.llm.base import ChatResponse, LLMError, Message, MessageRole, StreamChunk
+from alfred.core.llm import (
+    ChatResponse,
+    LLMError,
+    Message,
+    MessageRole,
+    StreamChunk,
+    ToolSchema,
+)
 
 
 class AnthropicProvider:
@@ -19,7 +26,14 @@ class AnthropicProvider:
         self._client = Anthropic(api_key=api_key)
         self._max_tokens = max_tokens
 
-    def chat(self, messages: list[Message]) -> ChatResponse:
+    def chat(
+        self, messages: list[Message], tools: list[ToolSchema] | None = None
+    ) -> ChatResponse:
+        # Fail loudly so that the tools are never dropped silently.
+        # Issue 008 replaces this with real tool calling.
+        if tools:
+            raise LLMError("Tool calling is not supported yet")
+
         try:
             system_message, input_messages = self._parse_messages(messages)
 
