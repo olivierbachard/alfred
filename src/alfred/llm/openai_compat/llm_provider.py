@@ -1,4 +1,3 @@
-import json
 from collections.abc import Iterator
 
 import httpx
@@ -8,15 +7,14 @@ from alfred.core.llm import (
     ChatResponse,
     LLMError,
     Message,
-    MessageToolCall,
     StreamChunk,
     ToolSchema,
 )
+from alfred.llm.openai_compat.helpers.request_builder import OpenaiRequestBuilder
+from alfred.llm.openai_compat.helpers.response_parser import parse_chat_response
 from alfred.llm.openai_compat.models import (
     STREAM_DONE_TOKEN,
     OpenaiChatResponse,
-    OpenaiRequestTool,
-    OpenaiRequestToolFunction,
 )
 
 
@@ -27,72 +25,30 @@ class OpenAICompatProvider:
         model: str,
         api_key: str | None,
         http_client: httpx.Client | None = None,
+        req_builder: OpenaiRequestBuilder | None = None,
     ):
         self.base_url = base_url.rstrip("/")
         self.model = model
         self.api_key = api_key
         self.http_client = http_client or httpx.Client()
+        self.req_builder = req_builder or OpenaiRequestBuilder(model)
 
-    def _build_tools(
-        self, tools: list[ToolSchema] | None = None
-    ) -> list[OpenaiRequestTool]:
-        if tools is None:
-            return []
+    def _headers(self) -> dict[str, str]:
+        headers = {"Content-Type": "application/json"}
 
-        output: list[OpenaiRequestTool] = []
-        for tool in tools:
-            req_tool = OpenaiRequestTool(
-                type="function",
-                function=OpenaiRequestToolFunction(
-                    name=tool["name"],
-                    description=tool["description"],
-                    parameters=tool["parameters"],
-                ),
-            )
-            output.append(req_tool)
-        return output
+        if self.api_key:
+            headers["Authorization"] = f"Bearer {self.api_key}"
 
-    def _build_message(self, message: Message) -> dict:
-        """Converts a neutral message to the OpenAI chat message format."""
-        output: dict = {"role": message.role.value, "content": message.content}
-
-        if message.tool_calls:
-            output["tool_calls"] = [
-                {
-                    "id": tc.id,
-                    "type": "function",
-                    "function": {
-                        "name": tc.name,
-                        # The API expects the arguments as a JSON string.
-                        "arguments": json.dumps(tc.arguments),
-                    },
-                }
-                for tc in message.tool_calls
-            ]
-
-        if message.tool_call_id:
-            output["tool_call_id"] = message.tool_call_id
-
-        return output
+        return headers
 
     def chat(
         self, messages: list[Message], tools: list[ToolSchema] | None = None
     ) -> ChatResponse:
 
-        headers = {
-            "Content-Type": "application/json",
-        }
-
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._headers()
 
         try:
-            body = {
-                "model": self.model,
-                "messages": [self._build_message(msg) for msg in messages],
-            }
-            if tools:
-                body["tools"] = [t.model_dump() for t in self._build_tools(tools=tools)]
+            body = self.req_builder.build_message_body(messages=messages, tools=tools)
 
             response = self.http_client.post(
                 f"{self.base_url}/chat/completions",
@@ -109,57 +65,24 @@ class OpenAICompatProvider:
             raise LLMError(f"Could not reach {e.request.url}: {e}") from e
 
         try:
-            response_json = OpenaiChatResponse.model_validate_json(response.content)
-            choice = response_json.choices[0] if response_json.choices else None
-            usage = response_json.usage if response_json.usage else None
-
-            tools_calls: list[MessageToolCall] | None = []
-            if (
-                choice
-                and choice.finish_reason == "tool_calls"
-                and choice.message
-                and choice.message.tool_calls
-            ):
-                for tc in choice.message.tool_calls:
-                    tools_calls.append(
-                        MessageToolCall(
-                            id=tc.id,
-                            name=tc.function.name,
-                            arguments=json.loads(tc.function.arguments),
-                        )
-                    )
-
-            return ChatResponse(
-                content=choice.message.content
-                if choice and choice.message and choice.message.content
-                else "",
-                tool_calls=tools_calls if len(tools_calls) > 0 else None,
-                finish_reason=choice.finish_reason if choice else None,
-                input_tokens=usage.prompt_tokens if usage else None,
-                output_tokens=usage.completion_tokens if usage else None,
+            return parse_chat_response(
+                OpenaiChatResponse.model_validate_json(response.content)
             )
         except (ValueError, KeyError, IndexError, TypeError) as e:
             raise LLMError(f"Unexpected response from {response.url}: {e!r}") from e
 
     def chat_stream(self, messages: list[Message]) -> Iterator[StreamChunk]:
-        headers = {
-            "Content-Type": "application/json",
-        }
-
-        if self.api_key:
-            headers["Authorization"] = f"Bearer {self.api_key}"
+        headers = self._headers()
 
         try:
+            body = self.req_builder.build_message_body(
+                messages=messages, stream=True, include_usage=True
+            )
             with self.http_client.stream(
                 method="POST",
                 url=f"{self.base_url}/chat/completions",
                 headers=headers,
-                json={
-                    "model": self.model,
-                    "messages": [self._build_message(msg) for msg in messages],
-                    "stream": True,
-                    "stream_options": {"include_usage": True},
-                },
+                json=body,
                 # No read limit, since generation can be slow; bound the connection step.
                 timeout=httpx.Timeout(None, connect=5.0),
             ) as response:
