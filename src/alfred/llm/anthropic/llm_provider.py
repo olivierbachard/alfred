@@ -3,12 +3,6 @@ from collections.abc import Iterator
 import anthropic
 import httpx2
 from anthropic import Anthropic, omit
-from anthropic.types import (
-    AssistantMessageParam,
-    MessageParam,
-    SystemMessageParam,
-    UserMessageParam,
-)
 
 from alfred.core.llm import (
     ChatResponse,
@@ -18,40 +12,49 @@ from alfred.core.llm import (
     StreamChunk,
     ToolSchema,
 )
+from alfred.llm.anthropic.helpers.request_builder import AnthropicRequestBuilder
+from alfred.llm.anthropic.helpers.response_parser import parse_chat_response
 
 
 class AnthropicProvider:
-    def __init__(self, model: str, api_key: str | None, max_tokens: int = 1024):
+    def __init__(
+        self,
+        model: str,
+        api_key: str | None,
+        max_tokens: int | None = None,
+        req_builder: AnthropicRequestBuilder | None = None,
+    ):
         self._model = model
         self._client = Anthropic(api_key=api_key)
-        self._max_tokens = max_tokens
+        self._max_tokens = max_tokens or 1024
+        self.req_builder = req_builder or AnthropicRequestBuilder()
 
     def chat(
         self, messages: list[Message], tools: list[ToolSchema] | None = None
     ) -> ChatResponse:
-        # Fail loudly so that the tools are never dropped silently.
-        # Issue 008 replaces this with real tool calling.
-        if tools:
-            raise LLMError("Tool calling is not supported yet")
 
         try:
-            system_message, input_messages = self._parse_messages(messages)
+            system_message = next(
+                (m.content for m in messages if m.role == MessageRole.SYSTEM),
+                omit,
+            )
+
+            input_messages = self.req_builder.build_messages(
+                [m for m in messages if m.role != MessageRole.SYSTEM]
+            )
+            tools_param = None
+            if tools:
+                tools_param = self.req_builder.build_tools(tools=tools)
 
             rsp = self._client.messages.create(
                 max_tokens=self._max_tokens,
                 messages=input_messages,
                 model=self._model,
-                system=system_message if system_message else omit,
+                system=system_message,
+                tools=tools_param if tools_param else omit,
             )
 
-            rsp_text = "".join(b.text for b in rsp.content if b.type == "text")
-
-            return ChatResponse(
-                content=rsp_text,
-                input_tokens=rsp.usage.input_tokens,
-                output_tokens=rsp.usage.output_tokens,
-                finish_reason=rsp.stop_reason,
-            )
+            return parse_chat_response(rsp)
         except anthropic.APIConnectionError as e:
             raise LLMError(f"The server could not be reached: {e}") from e
         except anthropic.APIStatusError as e:
@@ -61,13 +64,18 @@ class AnthropicProvider:
 
     def chat_stream(self, messages: list[Message]) -> Iterator[StreamChunk]:
         try:
-            system_message, input_messages = self._parse_messages(messages)
+            system_message = next(
+                (m.content for m in messages if m.role == MessageRole.SYSTEM),
+                omit,
+            )
+
+            input_messages = self.req_builder.build_messages(messages)
 
             with self._client.messages.create(
                 max_tokens=self._max_tokens,
                 messages=input_messages,
                 model=self._model,
-                system=system_message if system_message else omit,
+                system=system_message,
                 stream=True,
             ) as stream:
                 finished = False
@@ -134,29 +142,3 @@ class AnthropicProvider:
             ) from e
         except httpx2.TransportError as e:
             raise LLMError(f"The connection was lost during the answer: {e}") from e
-
-    def _parse_messages(
-        self, messages: list[Message]
-    ) -> tuple[str | None, list[MessageParam]]:
-        system_message = next(
-            (m for m in messages if m.role == MessageRole.SYSTEM), None
-        )
-
-        return (
-            system_message.content if system_message else None,
-            [
-                self._to_message_param(message)
-                for message in messages
-                if message.role != MessageRole.SYSTEM
-            ],
-        )
-
-    def _to_message_param(self, message: Message) -> MessageParam:
-        if message.role == MessageRole.USER:
-            return UserMessageParam(content=message.content, role="user")
-        elif message.role == MessageRole.ASSISTANT:
-            return AssistantMessageParam(content=message.content, role="assistant")
-        elif message.role == MessageRole.SYSTEM:
-            return SystemMessageParam(content=message.content, role="system")
-
-        raise ValueError(f"Invalid MessageRole with value {message.role}")

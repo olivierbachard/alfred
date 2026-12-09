@@ -3,6 +3,7 @@ from unittest import mock
 import anthropic
 import httpx2
 import pytest
+from anthropic import omit
 from anthropic.resources.messages import Messages
 from anthropic.types import Message as AnthropicMessage
 from anthropic.types import (
@@ -18,6 +19,7 @@ from anthropic.types import (
 from anthropic.types.raw_message_delta_event import Delta as RawMessageDelta
 
 from alfred.core.llm import LLMError, Message, MessageRole, ToolSchema
+from alfred.llm.anthropic.helpers.request_builder import AnthropicRequestBuilder
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
 
 
@@ -41,10 +43,24 @@ def create_rsp_messages():
         yield m
 
 
-def build_sut(api_key: str | None, max_tokens: int | None = None) -> AnthropicProvider:
+def build_sut(
+    api_key: str | None,
+    max_tokens: int | None = None,
+    req_builder: AnthropicRequestBuilder | None = None,
+) -> AnthropicProvider:
     return AnthropicProvider(
-        model="claude-haiku-5-5", api_key=api_key, max_tokens=max_tokens
+        model="claude-haiku-5-5",
+        api_key=api_key,
+        max_tokens=max_tokens,
+        req_builder=req_builder,
     )
+
+
+SUM_TOOL = ToolSchema(
+    name="sum",
+    description="sum two integers",
+    parameters={"type": "object", "properties": {}},
+)
 
 
 def make_valid_input_messages():
@@ -79,27 +95,54 @@ class TestChat:
         assert response.output_tokens == 5
         assert response.finish_reason == "end_turn"
 
-    def test_chat_raises_when_given_tools(self, create_rsp_messages):
+    def test_chat_sends_the_messages_built_by_the_request_builder(
+        self, create_rsp_messages
+    ):
+        builder = mock.create_autospec(AnthropicRequestBuilder, instance=True)
+        builder.build_messages.return_value = [{"role": "user", "content": "built"}]
+        sut = build_sut("my_api_key", req_builder=builder)
+        input_messages = make_valid_input_messages()
+
+        sut.chat(input_messages)
+
+        # The system message goes to `system`, and not to `messages`.
+        builder.build_messages.assert_called_once_with([input_messages[1]])
+        kwargs = create_rsp_messages.call_args.kwargs
+        assert kwargs["messages"] == [{"role": "user", "content": "built"}]
+        assert kwargs["system"] == "you are an helpful assistant named Alfred"
+
+    def test_chat_omits_system_when_there_is_no_system_message(
+        self, create_rsp_messages
+    ):
         sut = build_sut("my_api_key")
-        tools = [
-            ToolSchema(
-                name="add",
-                description="Add two integers",
-                parameters={"type": "object", "properties": {}},
-            )
-        ]
 
-        with pytest.raises(LLMError, match="Tool calling is not supported yet"):
-            sut.chat(make_valid_input_messages(), tools=tools)
+        sut.chat([Message(role=MessageRole.USER, content="Hello!")])
 
-        create_rsp_messages.assert_not_called()
+        assert create_rsp_messages.call_args.kwargs["system"] is omit
 
-    def test_chat_accepts_an_empty_tools_list(self, create_rsp_messages):
-        sut = build_sut("my_api_key")
+    @pytest.mark.parametrize("tools", [None, []])
+    def test_chat_omits_tools_when_there_are_none(self, create_rsp_messages, tools):
+        builder = mock.create_autospec(AnthropicRequestBuilder, instance=True)
+        builder.build_messages.return_value = []
+        sut = build_sut("my_api_key", req_builder=builder)
 
-        response = sut.chat(make_valid_input_messages(), tools=[])
+        sut.chat(make_valid_input_messages(), tools=tools)
 
-        assert response.content == "Paris"
+        assert create_rsp_messages.call_args.kwargs["tools"] is omit
+        builder.build_tools.assert_not_called()
+
+    def test_chat_sends_the_tools_built_by_the_request_builder(
+        self, create_rsp_messages
+    ):
+        builder = mock.create_autospec(AnthropicRequestBuilder, instance=True)
+        builder.build_messages.return_value = []
+        builder.build_tools.return_value = [{"name": "built"}]
+        sut = build_sut("my_api_key", req_builder=builder)
+
+        sut.chat(make_valid_input_messages(), tools=[SUM_TOOL])
+
+        builder.build_tools.assert_called_once_with(tools=[SUM_TOOL])
+        assert create_rsp_messages.call_args.kwargs["tools"] == [{"name": "built"}]
 
     def test_chat_catch_APIConnectionError(self, create_rsp_messages):
         req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
