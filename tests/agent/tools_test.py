@@ -1,11 +1,6 @@
 import pytest
 
-from alfred.agent.tools import (
-    ToolError,
-    ToolRegistrationError,
-    ToolRegistry,
-    tool,
-)
+from alfred.agent.tools import ToolError, ToolRegistrationError, ToolRegistry, tool
 
 
 def add(a: int, b: int) -> int:
@@ -89,7 +84,6 @@ class TestToolRegistry:
 
     def test_schemas(self, registry_with_add_tool):
         schema = registry_with_add_tool.schemas()
-        print(schema)
         assert len(schema) == 1
         assert schema[0]["name"] == "add"
         assert schema[0]["description"] == "Add two integers"

@@ -1,8 +1,9 @@
 import typer
 
 from alfred.agent.conversation import Conversation
+from alfred.agent.tools import ToolRegistry, tool
 from alfred.config import ConfigError, get_config
-from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message
+from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message, MessageRole
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
 from alfred.llm.openai_compat.llm_provider import OpenAICompatProvider
 
@@ -10,10 +11,69 @@ app = typer.Typer()
 
 SYSTEM_PROMPT = "You are a helpful assistant named Alfred."
 
+registry = ToolRegistry()
+
+
+@tool(registry=registry)
+def add(a: int, b: int) -> int:
+    """Add two integers
+
+    Args:
+        a (int): integer A
+        b (int): integer B
+
+    Returns:
+        int: the sum of integer A and B
+    """
+    return a + b
+
 
 @app.callback()
 def cli():
     """Ask an AI model questions from the command line."""
+
+
+@app.command()
+def sum(question: str):
+    provider = _build_provider()
+
+    try:
+        messages: list[Message] = [
+            Message(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
+            Message(role=MessageRole.USER, content=question),
+        ]
+        response = _chat_with_provider(
+            provider=provider,
+            messages=messages,
+        )
+
+        if response.tool_calls:
+            messages.append(
+                Message(
+                    role=MessageRole.ASSISTANT,
+                    content="",
+                    tool_calls=response.tool_calls,
+                )
+            )
+
+            for tool_call in response.tool_calls:
+                result = registry.run(tool_call.name, tool_call.arguments)
+
+                messages.append(
+                    Message(
+                        role=MessageRole.TOOL,
+                        content=str(result),
+                        tool_call_id=tool_call.id,
+                    )
+                )
+
+            response = _chat_with_provider(provider=provider, messages=messages)
+
+    except LLMError:
+        raise typer.Exit(code=1)
+
+    typer.echo(f"Response: {response.content}")
+    typer.echo(f"Response: {response.tool_calls}")
 
 
 @app.command()
@@ -25,14 +85,15 @@ def ask(question: str):
         response = _chat_with_provider(
             provider=provider,
             messages=[
-                Message(role="system", content=SYSTEM_PROMPT),
-                Message(role="user", content=question),
+                Message(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
+                Message(role=MessageRole.USER, content=question),
             ],
         )
     except LLMError:
         raise typer.Exit(code=1)
 
     typer.echo(f"Response: {response.content}")
+    typer.echo(f"Response: {response.tool_calls}")
     typer.echo(f"Finish reason: {response.finish_reason}")
     typer.echo(f"Input tokens: {response.input_tokens}")
     typer.echo(f"Output tokens: {response.output_tokens}")
@@ -60,7 +121,7 @@ def _build_provider() -> LLMProvider:
 
 def _chat_with_provider(provider: LLMProvider, messages: list[Message]):
     try:
-        return provider.chat(messages=messages)
+        return provider.chat(messages=messages, tools=registry.schemas())
     except LLMError as e:
         typer.echo(f"Error: {e}", err=True)
         raise
@@ -70,8 +131,8 @@ def _chat_stream_with_provider(
     provider: LLMProvider, messages: list[Message]
 ) -> ChatResponse:
 
+    response: str = ""
     try:
-        response: str = ""
         finish_reason: str | None = None
         input_tokens: int | None = None
         output_tokens: int | None = None
@@ -89,6 +150,7 @@ def _chat_stream_with_provider(
         typer.echo()
         return ChatResponse(
             content=response,
+            tool_calls=None,
             finish_reason=finish_reason,
             input_tokens=input_tokens,
             output_tokens=output_tokens,
