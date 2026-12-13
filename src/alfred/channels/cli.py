@@ -1,9 +1,11 @@
 import typer
 
 from alfred.agent.conversation import Conversation
+from alfred.agent.exceptions import AgentStepsExceededError
+from alfred.agent.loop import send_message
 from alfred.agent.tools import ToolRegistry, tool
 from alfred.config import ConfigError, get_config
-from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message, MessageRole
+from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
 from alfred.llm.openai_compat.llm_provider import OpenAICompatProvider
 
@@ -34,69 +36,27 @@ def cli():
 
 
 @app.command()
-def sum(question: str):
-    provider = _build_provider()
-
-    try:
-        messages: list[Message] = [
-            Message(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
-            Message(role=MessageRole.USER, content=question),
-        ]
-        response = _chat_with_provider(
-            provider=provider,
-            messages=messages,
-        )
-
-        if response.tool_calls:
-            messages.append(
-                Message(
-                    role=MessageRole.ASSISTANT,
-                    content="",
-                    tool_calls=response.tool_calls,
-                )
-            )
-
-            for tool_call in response.tool_calls:
-                result = registry.run(tool_call.name, tool_call.arguments)
-
-                messages.append(
-                    Message(
-                        role=MessageRole.TOOL,
-                        content=str(result),
-                        tool_call_id=tool_call.id,
-                    )
-                )
-
-            response = _chat_with_provider(provider=provider, messages=messages)
-
-    except LLMError:
-        raise typer.Exit(code=1)
-
-    typer.echo(f"Response: {response.content}")
-    typer.echo(f"Response: {response.tool_calls}")
-
-
-@app.command()
 def ask(question: str):
     """Ask the model a single question and print the answer."""
     provider = _build_provider()
 
     try:
-        response = _chat_with_provider(
+        conversation = Conversation(SYSTEM_PROMPT)
+        response = send_message(
+            prompt=question,
             provider=provider,
-            messages=[
-                Message(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
-                Message(role=MessageRole.USER, content=question),
-            ],
+            tool_registry=registry,
+            conversation=conversation,
         )
-    except LLMError:
+    except AgentStepsExceededError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1)
+    except LLMError as e:
+        typer.echo(f"Error: {e}", err=True)
         raise typer.Exit(code=1)
 
     typer.echo(f"Response: {response.content}")
-    typer.echo(f"Response: {response.tool_calls}")
     typer.echo(f"Finish reason: {response.finish_reason}")
-    typer.echo(f"Input tokens: {response.input_tokens}")
-    typer.echo(f"Output tokens: {response.output_tokens}")
 
 
 def _build_provider() -> LLMProvider:
@@ -117,14 +77,6 @@ def _build_provider() -> LLMProvider:
         model=config.model,
         api_key=config.api_key,
     )
-
-
-def _chat_with_provider(provider: LLMProvider, messages: list[Message]):
-    try:
-        return provider.chat(messages=messages, tools=registry.schemas())
-    except LLMError as e:
-        typer.echo(f"Error: {e}", err=True)
-        raise
 
 
 def _chat_stream_with_provider(
