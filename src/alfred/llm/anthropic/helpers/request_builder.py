@@ -9,19 +9,19 @@ from anthropic.types import (
     UserMessageParam,
 )
 
-from alfred.core.llm import Message, MessageRole, ToolSchema
+from alfred.core.llm import Message, MessageRole, ToolResultMessage, ToolSchema
 
 
 class AnthropicRequestBuilder:
     def build_messages(self, messages: list[Message]) -> list[MessageParam]:
 
         message_params: list[MessageParam] = []
-        tool_results_buffer: list[Message] = []
+        tool_results_buffer: list[ToolResultMessage] = []
         for message in messages:
             if message.role == MessageRole.SYSTEM:
                 continue
 
-            if message.role == MessageRole.TOOL:
+            if isinstance(message, ToolResultMessage):
                 tool_results_buffer.append(message)
                 continue
 
@@ -48,7 +48,7 @@ class AnthropicRequestBuilder:
             output.append(t)
         return output
 
-    def _flush_tool_results(self, messages: list[Message]) -> MessageParam:
+    def _flush_tool_results(self, messages: list[ToolResultMessage]) -> MessageParam:
         return UserMessageParam(
             content=[
                 self._parse_tool_result_block_param(tool_result)
@@ -57,15 +57,15 @@ class AnthropicRequestBuilder:
             role="user",
         )
 
-    def _parse_tool_result_block_param(self, message: Message) -> ToolResultBlockParam:
-
-        if not message.tool_call_id:
-            raise ValueError("Invalid tool_result Message without tool_call_id")
+    def _parse_tool_result_block_param(
+        self, message: ToolResultMessage
+    ) -> ToolResultBlockParam:
 
         return ToolResultBlockParam(
             type="tool_result",
             tool_use_id=message.tool_call_id,
             content=message.content,
+            is_error=message.is_error,
         )
 
     def _to_message_param(self, message: Message) -> MessageParam:

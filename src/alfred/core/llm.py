@@ -1,8 +1,8 @@
 from collections.abc import Iterator
 from enum import StrEnum
-from typing import Protocol, TypedDict
+from typing import Literal, Protocol, TypedDict
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 
 class MessageRole(StrEnum):
@@ -28,6 +28,12 @@ class Message(BaseModel):
     content: str
     tool_calls: list[MessageToolCall] | None = None
     tool_call_id: str | None = None
+
+
+class ToolResultMessage(Message):
+    role: Literal[MessageRole.TOOL] = Field(default=MessageRole.TOOL, frozen=True)  # pyright: ignore[reportIncompatibleVariableOverride]
+    tool_call_id: str = Field(min_length=1)  # pyright: ignore[reportIncompatibleVariableOverride, reportGeneralTypeIssues]
+    is_error: bool = False
 
 
 class ChatResponse(BaseModel):

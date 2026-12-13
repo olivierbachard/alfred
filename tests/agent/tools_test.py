@@ -159,6 +159,19 @@ class TestToolRegistry:
         assert isinstance(exc_info.value.__cause__, ValueError)
         assert "secret detail" not in str(exc_info.value)
 
+    def test_run_keeps_the_message_of_a_tool_error_raised_by_the_tool(
+        self, registry_with_add_tool
+    ):
+        @tool(registry=registry_with_add_tool)
+        def find_note(name: str) -> str:
+            """Always reports a missing note."""
+            raise ToolError(f"Note '{name}' not found")
+
+        with pytest.raises(ToolError) as exc_info:
+            registry_with_add_tool.run("find_note", {"name": "groceries"})
+
+        assert str(exc_info.value) == "Note 'groceries' not found"
+
     def test_run_calls_correct_tool(self, registry_with_add_tool):
         result = registry_with_add_tool.run("add", {"a": 2, "b": 3})
         assert result == 5

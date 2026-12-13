@@ -91,7 +91,11 @@ class ToolRegistry:
 
         try:
             return tool.func(**validated_args.model_dump())
+        except ToolError:
+            # A tool raises ToolError on purpose, with a text meant for the model.
+            raise
         except Exception as e:
+            # Hide the message: it can carry paths, tokens, or data the model must not see.
             raise ToolError(f"Tool '{tool_name}' failed with {type(e).__name__}") from e
 
 

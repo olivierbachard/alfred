@@ -1,4 +1,4 @@
-from alfred.core.llm import Message, MessageRole
+from alfred.core.llm import Message, MessageRole, MessageToolCall, ToolResultMessage
 
 
 class Conversation:
@@ -10,8 +10,29 @@ class Conversation:
     def add_user_message(self, content: str):
         self.messages.append(Message(role=MessageRole.USER, content=content))
 
-    def add_assistant_message(self, content: str):
-        self.messages.append(Message(role=MessageRole.ASSISTANT, content=content))
+    def add_assistant_message(
+        self,
+        content: str,
+        tool_calls: list[MessageToolCall] | None = None,
+    ):
+        self.messages.append(
+            Message(
+                role=MessageRole.ASSISTANT,
+                content=content,
+                tool_calls=tool_calls,
+            )
+        )
+
+    def add_tool_result_message(
+        self, content: str, tool_call_id: str, is_error: bool = False
+    ):
+        self.messages.append(
+            ToolResultMessage(
+                content=content,
+                tool_call_id=tool_call_id,
+                is_error=is_error,
+            )
+        )
 
     def remove_last_message(self):
         # prevent removing the first message which system prompt
