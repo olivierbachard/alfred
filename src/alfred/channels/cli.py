@@ -3,31 +3,41 @@ import typer
 from alfred.agent.conversation import Conversation
 from alfred.agent.exceptions import AgentStepsExceededError
 from alfred.agent.loop import send_message
-from alfred.agent.tools import ToolRegistry, tool
-from alfred.config import ConfigError, get_config
+from alfred.agent.tools import ToolRegistrationError, ToolRegistry, tool
+from alfred.config import AppConfig, ConfigError, get_config
 from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
 from alfred.llm.openai_compat.llm_provider import OpenAICompatProvider
+from alfred.tools.calculator import calculate
+from alfred.tools.clock import make_current_time
+from alfred.tools.notes import make_notes_tools
 
 app = typer.Typer()
 
 SYSTEM_PROMPT = "You are a helpful assistant named Alfred."
 
-registry = ToolRegistry()
 
+def build_registry(config: AppConfig) -> ToolRegistry:
 
-@tool(registry=registry)
-def add(a: int, b: int) -> int:
-    """Add two integers
+    registry = ToolRegistry()
+    register_tool = tool(registry=registry)
+    register_tool(calculate)
+    register_tool(make_current_time(zone_info=config.tools.time_zone))
+    if config.tools.notes_path:
+        recall, remember = make_notes_tools(
+            notes_path=config.tools.notes_path, zone_info=config.tools.time_zone
+        )
+        register_tool(recall)
+        register_tool(remember)
+    else:
+        # Without the notes tools, a model may still answer "Noted!" and save
+        # nothing, so tell the user why Alfred forgets.
+        typer.echo(
+            "Warning: notes are disabled, because config.toml has no tools.notes_path.",
+            err=True,
+        )
 
-    Args:
-        a (int): integer A
-        b (int): integer B
-
-    Returns:
-        int: the sum of integer A and B
-    """
-    return a + b
+    return registry
 
 
 @app.callback()
@@ -39,6 +49,12 @@ def cli():
 def ask(question: str):
     """Ask the model a single question and print the answer."""
     provider = _build_provider()
+    config = get_config()
+    try:
+        registry = build_registry(config=config)
+    except ToolRegistrationError as e:
+        typer.echo(f"Config error: {e}", err=True)
+        raise typer.Exit(code=1)
 
     try:
         conversation = Conversation(SYSTEM_PROMPT)
