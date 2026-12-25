@@ -201,7 +201,7 @@ class TestToolRunner:
         result = runner.execute(tool_name="save", raw_args={"text": "plumber"})
 
         assert recorder.saved == []
-        assert result.is_error is True
+        assert result.is_error is False
         assert "The user declined this call to save" in result.content
         assert "Don't call it again" in result.content
 

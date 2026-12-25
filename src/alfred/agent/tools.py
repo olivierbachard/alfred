@@ -130,9 +130,11 @@ class ToolRunner:
                 tool.name,
                 coerced_args.model_dump(),
             )
+            # Not an error: nothing failed. With is_error=True, Anthropic told the
+            # user that "the save action failed" instead of saying they declined.
             return ToolCallResult(
                 content=f"The user declined this call to {tool.name}. Don't call it again unless the user asks.",
-                is_error=True,
+                is_error=False,
             )
 
         try:

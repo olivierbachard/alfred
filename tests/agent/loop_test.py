@@ -172,7 +172,7 @@ class TestSendMessage:
         assert first == ToolResultMessage(content="Saved: first", tool_call_id="call_1")
         assert second == ToolResultMessage(content="2", tool_call_id="call_2")
         assert third.tool_call_id == "call_3"
-        assert third.is_error is True
+        assert third.is_error is False
         assert "The user declined this call to save" in third.content
 
     def test_raises_when_model_still_asks_for_tools_at_max_steps(self, registry):
