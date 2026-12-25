@@ -12,18 +12,19 @@ MAX_NOTES_READ = 20
 MAX_CHARS_READ = 8_000
 
 
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
 def make_notes_tools(
     notes_path: str,
     zone_info: ZoneInfo,
-    get_now: Callable[[], datetime.datetime] | None = None,
+    get_now: Callable[[], datetime.datetime] = _utc_now,
 ):
 
     file_path = Path(notes_path).expanduser()
     if file_path.exists() and not os.path.isfile(file_path):
         raise ToolRegistrationError(f"notes_path does not specify a file : {file_path}")
-
-    if get_now is None:
-        get_now = lambda: datetime.datetime.now(datetime.UTC)
 
     def recall() -> str:
         """Return the notes the user asked you to remember, oldest first.
@@ -35,7 +36,7 @@ def make_notes_tools(
             return "No notes yet."
 
         notes: list[str] = []
-        with open(file_path, "r", encoding="utf-8") as file:
+        with open(file_path, encoding="utf-8") as file:
             buffer: list[str] = []
             for line in file:
                 # start of a new note
