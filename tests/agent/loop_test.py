@@ -1,9 +1,10 @@
 import pytest
 
+from alfred.agent.confirmation import ConfirmationGate
 from alfred.agent.conversation import Conversation
 from alfred.agent.exceptions import AgentStepsExceededError
 from alfred.agent.loop import send_message
-from alfred.agent.tools import ToolError, ToolRegistry, tool
+from alfred.agent.tools import ToolRegistry, ToolRunner, tool
 from alfred.core.llm import (
     ChatResponse,
     Message,
@@ -11,6 +12,7 @@ from alfred.core.llm import (
     MessageToolCall,
     ToolResultMessage,
 )
+from tests.fakes.confirmation import AlwaysApproveGate, ScriptedConfirmationGate
 from tests.fakes.llm import ScriptedChatProvider
 
 SYSTEM_PROMPT = "You are a test assistant."
@@ -22,22 +24,19 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
-def always_fails(a: int) -> int:
-    """Raise on every call, to test how the loop handles a failing tool."""
-    raise RuntimeError("disk is full")
+def save(text: str) -> str:
+    """Save a text: a tool with side effects, behind the gate."""
+    return f"Saved: {text}"
 
 
-def find_note(name: str) -> str:
-    """Report a missing note, with a text meant for the model."""
-    raise ToolError(f"Note '{name}' not found")
-
-
+# The runner tests in tools_test.py cover each outcome of one call: the gate,
+# validation, and failing tools. These tests cover what the loop adds: it sends
+# each result back with the id of its call, in order, and stops at max_steps.
 @pytest.fixture
 def registry() -> ToolRegistry:
     registry = ToolRegistry()
-    tool(registry=registry)(add)
-    tool(registry=registry)(always_fails)
-    tool(registry=registry)(find_note)
+    tool(registry=registry, requires_confirmation=False)(add)
+    tool(registry=registry, requires_confirmation=True)(save)
     return registry
 
 
@@ -63,12 +62,18 @@ def tool_calls_response(*tool_calls: MessageToolCall) -> ChatResponse:
 
 
 def send_question(
-    provider: ScriptedChatProvider, registry: ToolRegistry, max_steps: int = 10
+    provider: ScriptedChatProvider,
+    registry: ToolRegistry,
+    max_steps: int = 10,
+    gate: ConfirmationGate | None = None,
 ) -> ChatResponse:
+    runner = ToolRunner(
+        registry=registry, confirmation_gate=gate or AlwaysApproveGate()
+    )
     return send_message(
         prompt=QUESTION,
         provider=provider,
-        tool_registry=registry,
+        tool_runner=runner,
         conversation=Conversation(SYSTEM_PROMPT),
         max_steps=max_steps,
     )
@@ -92,52 +97,20 @@ class TestSendMessage:
         ]
         assert provider.received_tools[0] == registry.schemas()
 
-    def test_runs_one_tool_call_and_returns_final_answer(self, registry):
-        provider = ScriptedChatProvider(
-            [
-                tool_calls_response(tool_call("call_1", "add", a=3, b=4)),
-                text_response("The result is 7."),
-            ]
-        )
-
-        response = send_question(provider, registry)
-
-        assert response.content == "The result is 7."
-        assert provider.call_count == 2
-
     def test_second_call_receives_assistant_tool_calls_then_tool_result(self, registry):
         add_3_4 = tool_call("call_1", "add", a=3, b=4)
         provider = ScriptedChatProvider(
             [tool_calls_response(add_3_4), text_response("7")]
         )
 
-        send_question(provider, registry)
+        response = send_question(provider, registry)
 
+        assert response.content == "7"
         assert provider.received_messages[1] == [
             Message(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
             Message(role=MessageRole.USER, content=QUESTION),
             Message(role=MessageRole.ASSISTANT, content="", tool_calls=[add_3_4]),
             ToolResultMessage(content="7", tool_call_id="call_1"),
-        ]
-
-    def test_runs_two_tool_calls_of_one_turn_in_order(self, registry):
-        provider = ScriptedChatProvider(
-            [
-                tool_calls_response(
-                    tool_call("call_1", "add", a=3, b=4),
-                    tool_call("call_2", "add", a=5, b=8),
-                ),
-                text_response("7 and 13"),
-            ]
-        )
-
-        send_question(provider, registry)
-
-        # Both calls of one response run before the next model call.
-        assert provider.call_count == 2
-        assert provider.received_messages[1][-2:] == [
-            ToolResultMessage(content="7", tool_call_id="call_1"),
-            ToolResultMessage(content="13", tool_call_id="call_2"),
         ]
 
     def test_tool_results_carry_the_id_of_their_call(self, registry):
@@ -160,41 +133,6 @@ class TestSendMessage:
             ("toolu_A", "2"),
         ]
 
-    def test_failing_tool_sends_error_text_back_and_continues(self, registry):
-        provider = ScriptedChatProvider(
-            [
-                tool_calls_response(tool_call("call_1", "always_fails", a=1)),
-                text_response("Sorry."),
-            ]
-        )
-
-        response = send_question(provider, registry)
-
-        assert response.content == "Sorry."
-        result = tool_result_sent_on_second_call(provider)
-        assert result == ToolResultMessage(
-            content="Tool 'always_fails' failed with RuntimeError",
-            tool_call_id="call_1",
-            is_error=True,
-        )
-        assert "disk is full" not in result.content
-
-    def test_tool_error_raised_by_the_tool_reaches_the_model(self, registry):
-        provider = ScriptedChatProvider(
-            [
-                tool_calls_response(tool_call("call_1", "find_note", name="groceries")),
-                text_response("Sorry."),
-            ]
-        )
-
-        send_question(provider, registry)
-
-        assert tool_result_sent_on_second_call(provider) == ToolResultMessage(
-            content="Note 'groceries' not found",
-            tool_call_id="call_1",
-            is_error=True,
-        )
-
     def test_unknown_tool_sends_error_text_back_and_continues(self, registry):
         provider = ScriptedChatProvider(
             [
@@ -211,6 +149,31 @@ class TestSendMessage:
             tool_call_id="call_1",
             is_error=True,
         )
+
+    def test_asks_once_per_gated_call_and_a_refusal_cancels_only_its_call(
+        self, registry
+    ):
+        gate = ScriptedConfirmationGate(answers=[True, False])
+        provider = ScriptedChatProvider(
+            [
+                tool_calls_response(
+                    tool_call("call_1", "save", text="first"),
+                    tool_call("call_2", "add", a=1, b=1),
+                    tool_call("call_3", "save", text="second"),
+                ),
+                text_response("Saved the first one."),
+            ]
+        )
+
+        send_question(provider, registry, gate=gate)
+
+        assert [name for name, _ in gate.questions] == ["save", "save"]
+        first, second, third = provider.received_messages[1][-3:]
+        assert first == ToolResultMessage(content="Saved: first", tool_call_id="call_1")
+        assert second == ToolResultMessage(content="2", tool_call_id="call_2")
+        assert third.tool_call_id == "call_3"
+        assert third.is_error is False
+        assert "The user declined this call to save" in third.content
 
     def test_raises_when_model_still_asks_for_tools_at_max_steps(self, registry):
         provider = ScriptedChatProvider(

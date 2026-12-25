@@ -1,9 +1,12 @@
+import logging
+
 import typer
 
 from alfred.agent.conversation import Conversation
 from alfred.agent.exceptions import AgentStepsExceededError
 from alfred.agent.loop import send_message
-from alfred.agent.tools import ToolRegistrationError, ToolRegistry, tool
+from alfred.agent.tools import ToolRegistrationError, ToolRegistry, ToolRunner, tool
+from alfred.channels.confirmation_gate import TerminalConfirmationGate
 from alfred.config import AppConfig, ConfigError, get_config
 from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
@@ -16,11 +19,15 @@ app = typer.Typer()
 
 SYSTEM_PROMPT = "You are a helpful assistant named Alfred."
 
+logger = logging.getLogger(__name__)
+
 
 def build_registry(config: AppConfig) -> ToolRegistry:
 
     registry = ToolRegistry()
-    register_tool = tool(registry=registry)
+    register_tool = tool(registry=registry, requires_confirmation=False)
+    register_gated_tool = tool(registry=registry, requires_confirmation=True)
+
     register_tool(calculate)
     register_tool(make_current_time(zone_info=config.tools.time_zone))
     if config.tools.notes_path:
@@ -28,7 +35,7 @@ def build_registry(config: AppConfig) -> ToolRegistry:
             notes_path=config.tools.notes_path, zone_info=config.tools.time_zone
         )
         register_tool(recall)
-        register_tool(remember)
+        register_gated_tool(remember)
     else:
         # Without the notes tools, a model may still answer "Noted!" and save
         # nothing, so tell the user why Alfred forgets.
@@ -52,6 +59,9 @@ def ask(question: str):
     config = get_config()
     try:
         registry = build_registry(config=config)
+        tool_runner = ToolRunner(
+            registry=registry, confirmation_gate=TerminalConfirmationGate()
+        )
     except ToolRegistrationError as e:
         typer.echo(f"Config error: {e}", err=True)
         raise typer.Exit(code=1)
@@ -61,7 +71,7 @@ def ask(question: str):
         response = send_message(
             prompt=question,
             provider=provider,
-            tool_registry=registry,
+            tool_runner=tool_runner,
             conversation=conversation,
         )
     except AgentStepsExceededError as e:
@@ -69,6 +79,14 @@ def ask(question: str):
         raise typer.Exit(code=1)
     except LLMError as e:
         typer.echo(f"Error: {e}", err=True)
+        raise typer.Exit(code=1)
+    except (typer.Abort, typer.Exit):
+        # Control-flow signals, such as Ctrl+C at the confirmation prompt.
+        raise
+    except Exception:
+        # A bug in Alfred: stop the run, keep the traceback in the log.
+        logger.exception("ask failed")
+        typer.echo("Error: Alfred stopped on an unexpected error.", err=True)
         raise typer.Exit(code=1)
 
     typer.echo(f"Response: {response.content}")

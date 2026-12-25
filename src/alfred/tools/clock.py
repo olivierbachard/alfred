@@ -3,13 +3,14 @@ from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
 
+def _utc_now() -> datetime.datetime:
+    return datetime.datetime.now(datetime.UTC)
+
+
 def make_current_time(
     zone_info: ZoneInfo,
-    get_now: Callable[[], datetime.datetime] | None = None,
+    get_now: Callable[[], datetime.datetime] = _utc_now,
 ) -> Callable[[], str]:
-
-    if get_now is None:
-        get_now = lambda: datetime.datetime.now(datetime.UTC)
 
     def current_time() -> str:
         """Return the current date, time, weekday, and time zone.

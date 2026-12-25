@@ -33,3 +33,20 @@ pythonpath = ["."]
 
 [tool.pyright]
 typeCheckingMode = "standard"
+
+[tool.ruff]
+line-length = 88
+target-version = "py313"
+
+[tool.ruff.lint]
+# E/F: pycodestyle and pyflakes, the defaults. I: import order.
+# B: bugbear, common bugs. BLE: blind `except Exception`.
+# UP: syntax for the target Python.
+select = ["E", "F", "I", "B", "BLE", "UP"]
+# The formatter wraps code lines; the long lines left are strings it can't split.
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# `raise typer.Exit` inside `except` is a control-flow signal, not an error:
+# Typer never prints its traceback, so `from None` adds nothing.
+"src/alfred/channels/*.py" = ["B904"]

@@ -127,7 +127,7 @@ class TestNotesTool:
         remember("My second note !")
 
         expected_content = "## 2026-12-17 13:40\n\nMy first note !\n\n## 2026-12-18 08:12\n\nMy second note !"
-        with open(self.notes_path, "r") as f:
+        with open(self.notes_path) as f:
             content = f.read()
             assert content == expected_content
 
