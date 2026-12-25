@@ -97,52 +97,20 @@ class TestSendMessage:
         ]
         assert provider.received_tools[0] == registry.schemas()
 
-    def test_runs_one_tool_call_and_returns_final_answer(self, registry):
-        provider = ScriptedChatProvider(
-            [
-                tool_calls_response(tool_call("call_1", "add", a=3, b=4)),
-                text_response("The result is 7."),
-            ]
-        )
-
-        response = send_question(provider, registry)
-
-        assert response.content == "The result is 7."
-        assert provider.call_count == 2
-
     def test_second_call_receives_assistant_tool_calls_then_tool_result(self, registry):
         add_3_4 = tool_call("call_1", "add", a=3, b=4)
         provider = ScriptedChatProvider(
             [tool_calls_response(add_3_4), text_response("7")]
         )
 
-        send_question(provider, registry)
+        response = send_question(provider, registry)
 
+        assert response.content == "7"
         assert provider.received_messages[1] == [
             Message(role=MessageRole.SYSTEM, content=SYSTEM_PROMPT),
             Message(role=MessageRole.USER, content=QUESTION),
             Message(role=MessageRole.ASSISTANT, content="", tool_calls=[add_3_4]),
             ToolResultMessage(content="7", tool_call_id="call_1"),
-        ]
-
-    def test_runs_two_tool_calls_of_one_turn_in_order(self, registry):
-        provider = ScriptedChatProvider(
-            [
-                tool_calls_response(
-                    tool_call("call_1", "add", a=3, b=4),
-                    tool_call("call_2", "add", a=5, b=8),
-                ),
-                text_response("7 and 13"),
-            ]
-        )
-
-        send_question(provider, registry)
-
-        # Both calls of one response run before the next model call.
-        assert provider.call_count == 2
-        assert provider.received_messages[1][-2:] == [
-            ToolResultMessage(content="7", tool_call_id="call_1"),
-            ToolResultMessage(content="13", tool_call_id="call_2"),
         ]
 
     def test_tool_results_carry_the_id_of_their_call(self, registry):

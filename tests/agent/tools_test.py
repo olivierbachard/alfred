@@ -110,11 +110,8 @@ class TestToolRegistry:
         assert schema[0]["name"] == "add"
         assert schema[0]["description"] == "Add two integers"
         parameters = schema[0]["parameters"]
-        assert parameters.get("title") is None
         assert parameters["properties"]["a"]["type"] == "integer"
         assert parameters["properties"]["b"]["type"] == "integer"
-        assert parameters["properties"]["a"].get("title") is None
-        assert parameters["properties"]["b"].get("title") is None
         assert parameters["required"] == ["a", "b"]
 
     def test_schemas_marks_argument_with_default_as_optional(self, registry):

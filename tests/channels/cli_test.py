@@ -4,6 +4,7 @@ import pytest
 import typer
 from typer.testing import CliRunner
 
+from alfred.agent.tools import ToolRegistry
 from alfred.channels import cli
 from alfred.core.llm import LLMError, Message, MessageRole, StreamChunk
 
@@ -68,7 +69,10 @@ def ask_with(monkeypatch):
         def failing_send_message(**kwargs):
             raise error
 
+        # Stub everything `ask` builds, so config.toml can't affect these tests.
         monkeypatch.setattr(cli, "_build_provider", lambda: None)
+        monkeypatch.setattr(cli, "get_config", lambda: None)
+        monkeypatch.setattr(cli, "build_registry", lambda config: ToolRegistry())
         monkeypatch.setattr(cli, "send_message", failing_send_message)
         return runner.invoke(cli.app, ["ask", "hi"])
 
