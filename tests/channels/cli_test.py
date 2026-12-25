@@ -1,5 +1,7 @@
 from collections.abc import Iterable
 
+import pytest
+import typer
 from typer.testing import CliRunner
 
 from alfred.channels import cli
@@ -56,3 +58,34 @@ def test_chat_drops_unanswered_user_message_after_llm_error(monkeypatch):
         Message(role=MessageRole.USER, content="second question"),
     ]
     assert "Paris" in result.output
+
+
+@pytest.fixture
+def ask_with(monkeypatch):
+    """Run `alfred ask` with a send_message that raises the given exception."""
+
+    def run(error: BaseException):
+        def failing_send_message(**kwargs):
+            raise error
+
+        monkeypatch.setattr(cli, "_build_provider", lambda: None)
+        monkeypatch.setattr(cli, "send_message", failing_send_message)
+        return runner.invoke(cli.app, ["ask", "hi"])
+
+    return run
+
+
+def test_ask_stops_with_a_short_message_on_an_unexpected_error(ask_with, caplog):
+    result = ask_with(RuntimeError("secret detail"))
+
+    assert result.exit_code == 1
+    assert "Alfred stopped on an unexpected error" in result.output
+    assert "secret detail" in caplog.text
+
+
+def test_ask_lets_an_abort_through(ask_with):
+    result = ask_with(typer.Abort())
+
+    assert result.exit_code == 1
+    assert "Aborted" in result.output
+    assert "unexpected error" not in result.output

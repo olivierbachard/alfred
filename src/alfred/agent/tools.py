@@ -1,10 +1,14 @@
 import inspect
 from collections.abc import Callable
+from logging import getLogger
 
 from pydantic import BaseModel, ConfigDict, ValidationError, create_model
 from pydantic.json_schema import GenerateJsonSchema
 
+from alfred.agent.confirmation import ConfirmationGate
 from alfred.core.llm import ToolSchema
+
+logger = getLogger(__name__)
 
 
 class ToolError(Exception):
@@ -20,6 +24,14 @@ class Tool(BaseModel):
     description: str
     func: Callable
     arguments: type[BaseModel]
+    requires_confirmation: bool = True
+
+
+class ToolCallResult(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    content: str
+    is_error: bool
 
 
 class ToolGenerateJsonSchema(GenerateJsonSchema):
@@ -54,8 +66,11 @@ class ToolRegistry:
 
         self.tools[tool.name] = tool
 
-    def get_tool(self, name: str) -> Tool | None:
-        return self.tools.get(name)
+    def get_tool_or_raise(self, name: str) -> Tool:
+        tool = self.tools.get(name)
+        if not tool:
+            raise ToolError(f"No tool found in registry with name {name}")
+        return tool
 
     def schemas(self) -> list[ToolSchema]:
         output: list[ToolSchema] = []
@@ -72,13 +87,22 @@ class ToolRegistry:
 
         return output
 
-    def run(self, tool_name: str, args: dict):
-        tool = self.get_tool(tool_name)
-        if not tool:
-            raise ToolError(f"No tool found in registry with name {tool_name}")
 
+class ToolRunner:
+    def __init__(
+        self, registry: ToolRegistry, confirmation_gate: ConfirmationGate
+    ) -> None:
+        self._registry = registry
+        self._gate = confirmation_gate
+
+    @property
+    def registry(self) -> ToolRegistry:
+        return self._registry
+
+    def _validate_arguments(self, tool: Tool, args: dict) -> BaseModel:
         try:
             validated_args = tool.arguments.model_validate(args)
+            return validated_args
         except ValidationError as e:
             errors = e.errors()
             lines: list[str] = []
@@ -89,14 +113,41 @@ class ToolRegistry:
             details = "\n".join(lines)
             raise ToolError(f"Invalid tool call with parameters:\n{details}") from e
 
+    def execute(self, tool_name: str, raw_args: dict) -> ToolCallResult:
         try:
-            return tool.func(**validated_args.model_dump())
-        except ToolError:
+            tool = self._registry.get_tool_or_raise(tool_name)
+            coerced_args = self._validate_arguments(tool=tool, args=raw_args)
+        except ToolError as e:
+            return ToolCallResult(content=str(e), is_error=True)
+
+        can_run = not tool.requires_confirmation or self._gate.confirm(
+            tool_name=tool.name, arguments=coerced_args
+        )
+
+        if not can_run:
+            logger.info(
+                "Tool call to %s declined: %r",
+                tool.name,
+                coerced_args.model_dump(),
+            )
+            return ToolCallResult(
+                content=f"The user declined this call to {tool.name}. Don't call it again unless the user asks.",
+                is_error=True,
+            )
+
+        try:
+            result = tool.func(**coerced_args.model_dump())
+            return ToolCallResult(content=str(result), is_error=False)
+        except ToolError as e:
             # A tool raises ToolError on purpose, with a text meant for the model.
-            raise
+            return ToolCallResult(content=str(e), is_error=True)
         except Exception as e:
             # Hide the message: it can carry paths, tokens, or data the model must not see.
-            raise ToolError(f"Tool '{tool_name}' failed with {type(e).__name__}") from e
+            logger.exception("Tool %s failed", tool.name)
+            return ToolCallResult(
+                content=f"Tool '{tool.name}' failed with {type(e).__name__}",
+                is_error=True,
+            )
 
 
 def create_model_from_signature(func: Callable) -> type[BaseModel]:
@@ -114,12 +165,12 @@ def create_model_from_signature(func: Callable) -> type[BaseModel]:
         default = param.default if param.default is not inspect.Parameter.empty else ...
         fields[name] = (param.annotation, default)
 
-    config = ConfigDict(extra="forbid")
+    config = ConfigDict(extra="forbid", frozen=True)
     model = create_model(f"{f_name.capitalize()}Model", **fields, __config__=config)
     return model
 
 
-def tool(registry: ToolRegistry):
+def tool(registry: ToolRegistry, requires_confirmation: bool = True):
     def tool_f(f):
         doc = inspect.getdoc(f)
         if not doc:
@@ -128,7 +179,13 @@ def tool(registry: ToolRegistry):
         first_paragraph: str = doc.split("\n\n")[0]
 
         m = create_model_from_signature(f)
-        _tool = Tool(name=f.__name__, description=first_paragraph, func=f, arguments=m)
+        _tool = Tool(
+            name=f.__name__,
+            description=first_paragraph,
+            func=f,
+            arguments=m,
+            requires_confirmation=requires_confirmation,
+        )
         registry.register(_tool)
         return f
 
