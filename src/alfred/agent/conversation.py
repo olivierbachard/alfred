@@ -39,5 +39,15 @@ class Conversation:
         if len(self.messages) > 1:
             self.messages = self.messages[:-1]
 
+    def truncate(self, length: int):
+        """Keep the first `length` messages and remove the ones added after them."""
+        if length < 1:
+            raise ValueError("Cannot remove the system prompt")
+
+        self.messages = self.messages[:length]
+
     def get_messages(self):
         return list(self.messages)
+
+    def __len__(self) -> int:
+        return len(self.messages)

@@ -43,6 +43,36 @@ class TestConversation:
         assert len(conversation_messages) == 1
         assert conversation_messages[0].role == MessageRole.SYSTEM
 
+    def test_truncate_keeps_the_first_messages(self):
+        self.conversation.add_user_message("first question")
+        self.conversation.add_assistant_message("first answer")
+        self.conversation.add_user_message("second question")
+
+        self.conversation.truncate(2)
+
+        assert [m.content for m in self.conversation.get_messages()] == [
+            "your are an assistant.",
+            "first question",
+        ]
+
+    def test_truncate_to_the_current_length_removes_nothing(self):
+        self.conversation.add_user_message("first question")
+        before = self.conversation.get_messages()
+
+        self.conversation.truncate(len(self.conversation))
+
+        assert self.conversation.get_messages() == before
+
+    @pytest.mark.parametrize("length", [0, -1])
+    def test_truncate_refuses_to_remove_the_system_prompt(self, length):
+        self.conversation.add_user_message("first question")
+        before = self.conversation.get_messages()
+
+        with pytest.raises(ValueError, match="system prompt"):
+            self.conversation.truncate(length)
+
+        assert self.conversation.get_messages() == before
+
     def test_get_messages_should_return_new_copy(self):
         assert self.conversation.get_messages() is not self.conversation.get_messages()
 
