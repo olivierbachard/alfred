@@ -7,13 +7,18 @@ from alfred.agent.loop import send_message
 from alfred.agent.tools import ToolRegistry, ToolRunner, tool
 from alfred.core.llm import (
     ChatResponse,
+    LLMError,
     Message,
     MessageRole,
-    MessageToolCall,
     ToolResultMessage,
 )
 from tests.fakes.confirmation import AlwaysApproveGate, ScriptedConfirmationGate
-from tests.fakes.llm import ScriptedChatProvider
+from tests.fakes.llm import (
+    ScriptedChatProvider,
+    text_response,
+    tool_call,
+    tool_calls_response,
+)
 
 SYSTEM_PROMPT = "You are a test assistant."
 QUESTION = "What is 3 + 4?"
@@ -40,41 +45,23 @@ def registry() -> ToolRegistry:
     return registry
 
 
-def tool_call(call_id: str, tool_name: str, /, **arguments) -> MessageToolCall:
-    # Positional-only, so a tool argument can be called `name`.
-    return MessageToolCall(id=call_id, name=tool_name, arguments=arguments)
-
-
-def text_response(content: str) -> ChatResponse:
-    return ChatResponse(
-        content=content, finish_reason=None, input_tokens=None, output_tokens=None
-    )
-
-
-def tool_calls_response(*tool_calls: MessageToolCall) -> ChatResponse:
-    return ChatResponse(
-        content="",
-        tool_calls=list(tool_calls),
-        finish_reason=None,
-        input_tokens=None,
-        output_tokens=None,
-    )
-
-
 def send_question(
     provider: ScriptedChatProvider,
     registry: ToolRegistry,
     max_steps: int = 10,
     gate: ConfirmationGate | None = None,
+    conversation: Conversation | None = None,
 ) -> ChatResponse:
     runner = ToolRunner(
         registry=registry, confirmation_gate=gate or AlwaysApproveGate()
     )
+    if conversation is None:
+        conversation = Conversation(SYSTEM_PROMPT)
     return send_message(
         prompt=QUESTION,
         provider=provider,
         tool_runner=runner,
-        conversation=Conversation(SYSTEM_PROMPT),
+        conversation=conversation,
         max_steps=max_steps,
     )
 
@@ -201,3 +188,67 @@ class TestSendMessage:
 
         # The first model call isn't counted: max_steps=2 allows 3 model calls.
         assert provider.call_count == 3
+
+
+class TestSendMessageHistory:
+    @pytest.fixture
+    def conversation(self) -> Conversation:
+        """A conversation with one finished turn, which a rollback must keep."""
+        conversation = Conversation(SYSTEM_PROMPT)
+        conversation.add_user_message("Hi")
+        conversation.add_assistant_message("Hello")
+        return conversation
+
+    @pytest.mark.parametrize(
+        "error",
+        [LLMError("server unreachable"), RuntimeError("bug")],
+        ids=["llm_error", "unexpected_error"],
+    )
+    @pytest.mark.parametrize(
+        "responses_before_error",
+        [[], [tool_calls_response(tool_call("call_1", "add", a=3, b=4))]],
+        ids=["on_first_call", "after_a_tool_call"],
+    )
+    def test_failed_model_call_restores_the_history(
+        self, registry, conversation, responses_before_error, error
+    ):
+        before = conversation.get_messages()
+        provider = ScriptedChatProvider([*responses_before_error, error])
+
+        with pytest.raises(type(error)) as raised:
+            send_question(provider, registry, conversation=conversation)
+
+        assert raised.value is error
+        assert provider.call_count == len(responses_before_error) + 1
+        assert conversation.get_messages() == before
+
+    def test_too_many_steps_restores_the_history(self, registry, conversation):
+        before = conversation.get_messages()
+        provider = ScriptedChatProvider(
+            [
+                tool_calls_response(tool_call(f"call_{i}", "add", a=1, b=1))
+                for i in range(2)
+            ]
+        )
+
+        with pytest.raises(AgentStepsExceededError):
+            send_question(provider, registry, max_steps=1, conversation=conversation)
+
+        assert conversation.get_messages() == before
+
+    def test_successful_turn_stays_in_the_history(self, registry, conversation):
+        before = conversation.get_messages()
+        add_3_4 = tool_call("call_1", "add", a=3, b=4)
+        provider = ScriptedChatProvider(
+            [tool_calls_response(add_3_4), text_response("7")]
+        )
+
+        send_question(provider, registry, conversation=conversation)
+
+        assert conversation.get_messages() == [
+            *before,
+            Message(role=MessageRole.USER, content=QUESTION),
+            Message(role=MessageRole.ASSISTANT, content="", tool_calls=[add_3_4]),
+            ToolResultMessage(content="7", tool_call_id="call_1"),
+            Message(role=MessageRole.ASSISTANT, content="7"),
+        ]

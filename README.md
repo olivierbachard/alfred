@@ -45,7 +45,9 @@ You need these tools installed:
 
 ## Run
 
-Ask one question. Alfred can call its tools before it answers:
+Alfred can call its tools before it answers, in both commands.
+
+Ask one question:
 
 ```sh
 uv run alfred ask "What day is it tomorrow?"
@@ -57,8 +59,8 @@ Chat over several turns. Type `/exit` to quit:
 uv run alfred chat
 ```
 
-`chat` streams the answer as the model writes it, but it doesn't call tools yet.
-It forgets the conversation when you quit.
+Both commands print the answer when it's complete. `chat` remembers the earlier
+turns, but it forgets the conversation when you quit.
 
 ## Tools
 
