@@ -8,7 +8,7 @@ from alfred.agent.loop import send_message
 from alfred.agent.tools import ToolRegistrationError, ToolRegistry, ToolRunner, tool
 from alfred.channels.confirmation_gate import TerminalConfirmationGate
 from alfred.config import AppConfig, ConfigError, get_config
-from alfred.core.llm import ChatResponse, LLMError, LLMProvider, Message
+from alfred.core.llm import LLMError, LLMProvider
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
 from alfred.llm.openai_compat.llm_provider import OpenAICompatProvider
 from alfred.tools.calculator import calculate
@@ -47,6 +47,18 @@ def build_registry(config: AppConfig) -> ToolRegistry:
     return registry
 
 
+def build_tool_runner(config: AppConfig) -> ToolRunner:
+    try:
+        registry = build_registry(config=config)
+        tool_runner = ToolRunner(
+            registry=registry, confirmation_gate=TerminalConfirmationGate()
+        )
+        return tool_runner
+    except ToolRegistrationError as e:
+        typer.echo(f"Config error: {e}", err=True)
+        raise typer.Exit(code=1)
+
+
 @app.callback()
 def cli():
     """Ask an AI model questions from the command line."""
@@ -57,14 +69,7 @@ def ask(question: str):
     """Ask the model a single question and print the answer."""
     provider = _build_provider()
     config = get_config()
-    try:
-        registry = build_registry(config=config)
-        tool_runner = ToolRunner(
-            registry=registry, confirmation_gate=TerminalConfirmationGate()
-        )
-    except ToolRegistrationError as e:
-        typer.echo(f"Config error: {e}", err=True)
-        raise typer.Exit(code=1)
+    tool_runner = build_tool_runner(config=config)
 
     try:
         conversation = Conversation(SYSTEM_PROMPT)
@@ -113,39 +118,14 @@ def _build_provider() -> LLMProvider:
     )
 
 
-def _chat_stream_with_provider(
-    provider: LLMProvider, messages: list[Message]
-) -> ChatResponse:
-
-    response: str = ""
-    try:
-        finish_reason: str | None = None
-        input_tokens: int | None = None
-        output_tokens: int | None = None
-        for chunk in provider.chat_stream(messages=messages):
-            if chunk.done:
-                break
-
-            finish_reason = chunk.finish_reason if not finish_reason else finish_reason
-            input_tokens = chunk.input_tokens if input_tokens is None else input_tokens
-            output_tokens = (
-                chunk.output_tokens if output_tokens is None else output_tokens
-            )
-            response += chunk.content
-            typer.echo(chunk.content, nl=False)
-        typer.echo()
-        return ChatResponse(
-            content=response,
-            tool_calls=None,
-            finish_reason=finish_reason,
-            input_tokens=input_tokens,
-            output_tokens=output_tokens,
-        )
-    except LLMError as e:
-        if response:
-            typer.echo()
-        typer.echo(f"Error: {e}", err=True)
-        raise
+def _warn_turn_removed() -> None:
+    typer.secho(
+        "This question was removed from the conversation. "
+        "Actions already done, such as a saved note, are not undone.",
+        fg=typer.colors.YELLOW,
+        bold=True,
+        err=True,
+    )
 
 
 @app.command()
@@ -153,6 +133,8 @@ def chat():
     """Chat with the model over several turns. Type /exit to quit."""
     conversation: Conversation = Conversation(SYSTEM_PROMPT)
     provider = _build_provider()
+    config = get_config()
+    tool_runner = build_tool_runner(config=config)
 
     try:
         while True:
@@ -164,22 +146,30 @@ def chat():
             if message == "/exit":
                 break
 
-            conversation.add_user_message(message)
             try:
-                response = _chat_stream_with_provider(
-                    provider=provider, messages=conversation.get_messages()
+                response = send_message(
+                    prompt=message,
+                    provider=provider,
+                    tool_runner=tool_runner,
+                    conversation=conversation,
                 )
-            except LLMError:
-                conversation.remove_last_message()
-                typer.echo("An error occurred, please retry in a moment.")
-                continue
+                typer.echo(response.content)
+                typer.echo(f"Finish reason: {response.finish_reason}")
+                typer.echo(f"Input tokens: {response.input_tokens}")
+                typer.echo(f"Output tokens: {response.output_tokens}")
+            except (AgentStepsExceededError, LLMError) as e:
+                typer.echo(f"Error: {e}", err=True)
+                _warn_turn_removed()
+            except (typer.Abort, typer.Exit):
+                # Control-flow signals, such as Ctrl+C at the confirmation prompt.
+                raise
             except KeyboardInterrupt:
                 raise typer.Abort()
-
-            conversation.add_assistant_message(content=response.content)
-
-            typer.echo(f"Finish reason: {response.finish_reason}")
-            typer.echo(f"Input tokens: {response.input_tokens}")
-            typer.echo(f"Output tokens: {response.output_tokens}")
+            except Exception:
+                logger.exception("chat turn failed")
+                typer.echo(
+                    "Alfred got a bit confused by an unexpected error.", err=True
+                )
+                _warn_turn_removed()
     finally:
         typer.echo("\nGood bye! ")

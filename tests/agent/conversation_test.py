@@ -28,21 +28,6 @@ class TestConversation:
         assert conversation_messages[1].role == MessageRole.ASSISTANT
         assert conversation_messages[1].content == "Please ask a question"
 
-    def test_remove_last_message(self):
-        self.conversation.add_user_message("what is the capital of France ?")
-        assert len(self.conversation.get_messages()) == 2
-        self.conversation.remove_last_message()
-        conversation_messages = self.conversation.get_messages()
-        assert len(conversation_messages) == 1
-        assert conversation_messages[0].role == MessageRole.SYSTEM
-
-    def test_remove_last_message_dont_delete_system_prompt(self):
-        self.conversation.remove_last_message()
-        self.conversation.remove_last_message()
-        conversation_messages = self.conversation.get_messages()
-        assert len(conversation_messages) == 1
-        assert conversation_messages[0].role == MessageRole.SYSTEM
-
     def test_truncate_keeps_the_first_messages(self):
         self.conversation.add_user_message("first question")
         self.conversation.add_assistant_message("first answer")

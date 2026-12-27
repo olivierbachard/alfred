@@ -34,11 +34,6 @@ class Conversation:
             )
         )
 
-    def remove_last_message(self):
-        # prevent removing the first message which system prompt
-        if len(self.messages) > 1:
-            self.messages = self.messages[:-1]
-
     def truncate(self, length: int):
         """Keep the first `length` messages and remove the ones added after them."""
         if length < 1:
