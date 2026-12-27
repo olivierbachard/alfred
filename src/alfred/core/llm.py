@@ -45,11 +45,12 @@ class ChatResponse(BaseModel):
 
 
 class StreamChunk(BaseModel):
-    content: str
-    done: bool
-    finish_reason: str | None
-    input_tokens: int | None
-    output_tokens: int | None
+    content: str = ""
+    tool_calls: list[MessageToolCall] | None = None
+    done: bool = False
+    finish_reason: str | None = None
+    input_tokens: int | None = None
+    output_tokens: int | None = None
 
 
 class ToolSchema(TypedDict):
@@ -62,9 +63,29 @@ class LLMError(Exception):
     pass
 
 
+class InvalidJsonLLMError(LLMError):
+    def __init__(self, tool_name: str, invalid_json: str) -> None:
+        super().__init__(
+            f"The model sent arguments for tool '{tool_name}' that are not valid "
+            f"JSON: {invalid_json!r}"
+        )
+        self.invalid_json = invalid_json
+
+
+class UnexpectedStopReason(LLMError):
+    def __init__(self, stop_reason: str | None) -> None:
+        super().__init__(
+            "The answer stopped before the tool call was complete "
+            f"(stop reason: {stop_reason})"
+        )
+        self.stop_reason = stop_reason
+
+
 class LLMProvider(Protocol):
     def chat(
         self, messages: list[Message], tools: list[ToolSchema] | None = None
     ) -> ChatResponse: ...
 
-    def chat_stream(self, messages: list[Message]) -> Iterator[StreamChunk]: ...
+    def chat_stream(
+        self, messages: list[Message], tools: list[ToolSchema] | None = None
+    ) -> Iterator[StreamChunk]: ...
