@@ -1,0 +1,10 @@
+data: {"id":"chatcmpl-5","object":"chat.completion.chunk","created":1798385904,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"","tool_calls":[{"id":"call_7yhljxba","index":0,"type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"12 * 7\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-5","object":"chat.completion.chunk","created":1798385904,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"content":"","tool_calls":[{"id":"call_ycom914w","index":1,"type":"function","function":{"name":"calculate","arguments":"{\"expression\":\"5 + 3\"}"}}]},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-5","object":"chat.completion.chunk","created":1798385904,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{},"finish_reason":"tool_calls"}]}
+
+data: {"id":"chatcmpl-5","object":"chat.completion.chunk","created":1798385904,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[],"usage":{"prompt_tokens":171,"prompt_tokens_details":{"cached_tokens":141},"completion_tokens":38,"total_tokens":209},"timings":{"prompt_n":171,"prompt_ms":501,"prompt_per_token_ms":2.9298245614035086,"prompt_per_second":341.31736526946105,"predicted_n":38,"predicted_ms":2322,"predicted_per_token_ms":61.10526315789474,"predicted_per_second":16.36520241171404}}
+
+data: [DONE]
+
