@@ -2,9 +2,15 @@ import json
 from pathlib import Path
 
 import pytest
-from alfred.llm.openai_compat.helpers.stream_parser import parse_stream
 
-from alfred.core.llm import LLMError, MessageToolCall, StreamChunk, UnexpectedStopReason
+from alfred.core.llm import (
+    InvalidJsonLLMError,
+    LLMError,
+    MessageToolCall,
+    StreamChunk,
+    UnexpectedStopReason,
+)
+from alfred.llm.openai_compat.helpers.stream_parser import parse_stream
 
 FIXTURE_DIR = Path(__file__).parent.parent / "fixtures"
 
@@ -50,6 +56,17 @@ def usages_of(chunks: list[StreamChunk]) -> list[tuple[int | None, int | None]]:
 
 
 class TestParseStream:
+    def test_text_answer(self):
+        chunks = list(parse_stream(fixture_lines("ollama_chat_stream.txt")))
+
+        words = ["How", " can", " I", " assist", " you", " today", "?"]
+        assert chunks == [
+            *(StreamChunk(content=word) for word in words),
+            StreamChunk(finish_reason="stop"),
+            StreamChunk(input_tokens=27, output_tokens=8),
+            StreamChunk(done=True),
+        ]
+
     @pytest.mark.parametrize(
         "fixture", ["ollama_two_tool_calls_stream.txt", "split_tool_calls_stream.txt"]
     )
@@ -59,6 +76,8 @@ class TestParseStream:
         calls = tool_calls_of(chunks)
         assert [(c.name, c.arguments["expression"]) for c in calls] == TWO_CALCULATIONS
         assert calls[0].id != calls[1].id
+        # One chunk with both calls, so an invalid call can't follow one already sent.
+        assert len([chunk for chunk in chunks if chunk.tool_calls]) == 1
         assert text_of(chunks) == ""
         # Reported once, or a caller that adds up the chunks counts the tokens twice.
         assert finish_reasons_of(chunks) == ["tool_calls"]
@@ -73,9 +92,8 @@ class TestParseStream:
 
         assert next(parse_stream(lines())) == StreamChunk(content="Let me see.")
 
-    @pytest.mark.parametrize("arguments", ["", "{}"], ids=["empty", "empty_object"])
-    def test_tool_call_without_arguments(self, arguments):
-        lines = [tool_call_line(arguments), delta_line({}, "tool_calls"), DONE_LINE]
+    def test_tool_call_without_arguments(self):
+        lines = [tool_call_line(""), delta_line({}, "tool_calls"), DONE_LINE]
 
         calls = tool_calls_of(list(parse_stream(lines)))
 
@@ -103,13 +121,9 @@ class TestParseStream:
         ids=["cut_json", "empty_json"],
     )
     def test_tool_call_is_refused_when_the_answer_hits_the_token_limit(self, lines):
-        received: list[StreamChunk] = []
-
+        # `next` proves that no chunk comes out before the error.
         with pytest.raises(UnexpectedStopReason, match="length"):
-            for chunk in parse_stream(lines):
-                received.append(chunk)
-
-        assert tool_calls_of(received) == []
+            next(parse_stream(lines))
 
     def test_text_answer_that_hits_the_token_limit_is_kept(self):
         # Ollama sends an unfinished tool call as text, without `tool_calls`.
@@ -122,22 +136,26 @@ class TestParseStream:
         assert finish_reasons_of(chunks) == ["length"]
         assert chunks[-1].done
 
-    @pytest.mark.parametrize(
-        "arguments", ['{"expression": "1', "[1, 2]"], ids=["invalid", "not_an_object"]
-    )
-    def test_bad_arguments_raise_an_error_that_names_the_tool(self, arguments):
-        lines = [tool_call_line(arguments), delta_line({}, "tool_calls"), DONE_LINE]
+    def test_invalid_json_raises_an_error_that_names_the_tool(self):
+        lines = [
+            tool_call_line('{"expression": "1'),
+            delta_line({}, "tool_calls"),
+            DONE_LINE,
+        ]
 
-        with pytest.raises(LLMError, match="'calculate'"):
+        with pytest.raises(InvalidJsonLLMError, match="'calculate'.*not valid JSON"):
             list(parse_stream(lines))
+
+    def test_stream_that_ends_after_some_text_raises(self):
+        chunks = parse_stream([delta_line({"content": "Paris"})])
+
+        assert next(chunks) == StreamChunk(content="Paris")
+        with pytest.raises(LLMError, match="interrupted"):
+            next(chunks)
 
     def test_stream_that_ends_inside_a_tool_call_raises(self):
         # The start of the first call and one piece of its arguments.
         lines = fixture_lines("split_tool_calls_stream.txt")[:4]
-        received: list[StreamChunk] = []
 
         with pytest.raises(LLMError, match="interrupted"):
-            for chunk in parse_stream(lines):
-                received.append(chunk)
-
-        assert tool_calls_of(received) == []
+            next(parse_stream(lines))

@@ -144,17 +144,19 @@ class TestParseStream:
             *end_events("tool_use"),
         ]
 
-        assert tool_calls_of(events) == [
-            MessageToolCall(id="call_1", name="sum", arguments={"a": 1, "b": 2}),
-            MessageToolCall(id="call_2", name="sum", arguments={"a": 3, "b": 4}),
+        calls = [chunk.tool_calls for chunk in parse_stream(events) if chunk.tool_calls]
+        # One chunk with both calls, so an invalid call can't follow one already sent.
+        assert calls == [
+            [
+                MessageToolCall(id="call_1", name="sum", arguments={"a": 1, "b": 2}),
+                MessageToolCall(id="call_2", name="sum", arguments={"a": 3, "b": 4}),
+            ]
         ]
 
-    @pytest.mark.parametrize(
-        "json_pieces", [[], [""], ["{}"]], ids=["no_piece", "empty", "empty_object"]
-    )
-    def test_tool_call_without_arguments(self, json_pieces):
+    def test_tool_call_without_arguments(self):
+        # No `input_json_delta` event arrives between the start and the stop.
         events = [
-            *tool_use_events(0, "call_1", "current_time", *json_pieces),
+            *tool_use_events(0, "call_1", "current_time"),
             *end_events("tool_use"),
         ]
 

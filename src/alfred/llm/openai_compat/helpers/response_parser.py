@@ -1,29 +1,6 @@
-import json
-
-from alfred.core.llm import ChatResponse, LLMError, MessageToolCall
+from alfred.core.llm import ChatResponse, MessageToolCall
 from alfred.llm.openai_compat.models import OpenaiChatResponse
-
-
-def parse_tool_arguments(tool_name: str, raw_arguments: str) -> dict:
-    """Parses the JSON string of tool arguments that the model sent.
-
-    Local models often send invalid JSON, or valid JSON that is not an object.
-    """
-    try:
-        arguments = json.loads(raw_arguments)
-    except json.JSONDecodeError as e:
-        raise LLMError(
-            f"The model sent arguments for tool '{tool_name}' that are not valid "
-            f"JSON: {raw_arguments!r} ({e.msg})"
-        ) from e
-
-    if not isinstance(arguments, dict):
-        raise LLMError(
-            f"The model sent arguments for tool '{tool_name}' that are not a JSON "
-            f"object: {raw_arguments!r}"
-        )
-
-    return arguments
+from alfred.llm.tool_calls import parse_tool_arguments
 
 
 def parse_chat_response(response: OpenaiChatResponse) -> ChatResponse:
