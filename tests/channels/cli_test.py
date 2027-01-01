@@ -7,6 +7,7 @@ from alfred.channels import cli
 from alfred.core.llm import LLMError, Message, MessageRole, ToolResultMessage
 from tests.fakes.confirmation import AlwaysApproveGate, ScriptedConfirmationGate
 from tests.fakes.llm import (
+    InterruptedAnswer,
     ScriptedChatProvider,
     text_response,
     tool_call,
@@ -75,7 +76,8 @@ def test_chat_sends_the_full_history_with_a_follow_up_question(chat_with):
     result = chat_with(provider, "Save milk", "What did I ask?", "/exit")
 
     assert result.exit_code == 0
-    assert "It's saved." in result.output
+    # Once: the streamed text must not be printed again when the answer is complete.
+    assert result.output.count("It's saved.") == 1
     assert "You asked for milk." in result.output
     assert provider.received_messages[-1] == [
         SYSTEM_MESSAGE,
@@ -91,7 +93,7 @@ def test_chat_forgets_a_failed_turn_but_warns_that_its_actions_stay(chat_with, s
     provider = ScriptedChatProvider(
         [
             tool_calls_response(tool_call("call_1", "save", text="milk")),
-            LLMError("server unreachable"),
+            InterruptedAnswer("It's sa", LLMError("connection lost")),
             text_response("Paris"),
         ]
     )
@@ -99,7 +101,7 @@ def test_chat_forgets_a_failed_turn_but_warns_that_its_actions_stay(chat_with, s
     result = chat_with(provider, "Save milk", "Capital of France?", "/exit")
 
     assert result.exit_code == 0
-    assert "Error: server unreachable" in result.output
+    assert "It's sa\nError: connection lost\n" in result.output
     assert "are not undone" in result.output
     assert saved == ["milk"]
     assert provider.received_messages[-1] == [

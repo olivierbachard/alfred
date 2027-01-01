@@ -1,0 +1,8 @@
+data: {"id":"chatcmpl-347","object":"chat.completion.chunk","created":1798385954,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{"role":"assistant","content":"{\"name\": \"calculate\", \"parameters"},"finish_reason":null}]}
+
+data: {"id":"chatcmpl-347","object":"chat.completion.chunk","created":1798385954,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[{"index":0,"delta":{},"finish_reason":"length"}]}
+
+data: {"id":"chatcmpl-347","object":"chat.completion.chunk","created":1798385954,"model":"llama3.2:latest","system_fingerprint":"fp_ollama","choices":[],"usage":{"prompt_tokens":154,"prompt_tokens_details":{"cached_tokens":141},"completion_tokens":8,"total_tokens":162},"timings":{"prompt_n":154,"prompt_ms":420,"prompt_per_token_ms":2.727272727272727,"prompt_per_second":366.6666666666667,"predicted_n":8,"predicted_ms":455,"predicted_per_token_ms":56.875,"predicted_per_second":17.582417582417584}}
+
+data: [DONE]
+

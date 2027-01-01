@@ -10,6 +10,7 @@ from alfred.core.llm import (
     LLMError,
     Message,
     MessageRole,
+    StreamChunk,
     ToolSchema,
 )
 from alfred.llm.openai_compat.helpers.request_builder import OpenaiRequestBuilder
@@ -126,13 +127,17 @@ def sse_response(body: str) -> httpx.Response:
 
 
 class TestOpenaiProviderChatStream:
-    def test_chat_stream_yields_deltas_then_usage_then_done(self):
-        sse_body = (FIXTURE_DIR / "ollama_chat_stream.txt").read_text()
+    """Tests the request and the HTTP errors. `stream_parser_test.py` tests the chunks."""
+
+    def test_chat_stream(self):
         captured_requests: list[httpx.Request] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
             captured_requests.append(request)
-            return sse_response(sse_body)
+            return sse_response(
+                'data: {"choices": [{"delta": {"content": "Paris"}}]}\n\n'
+                "data: [DONE]\n\n"
+            )
 
         sut = build_sut(http_client=client_for(handler), api_key=None)
 
@@ -144,42 +149,34 @@ class TestOpenaiProviderChatStream:
         assert captured_requests[0].url.path == "/chat/completions"
         assert request_body["stream"] is True
         assert request_body["stream_options"] == {"include_usage": True}
+        assert chunks == [StreamChunk(content="Paris"), StreamChunk(done=True)]
 
-        assert [c.content for c in chunks] == [
-            "How",
-            " can",
-            " I",
-            " assist",
-            " you",
-            " today",
-            "?",
-            "",
-            "",
-            "",
-        ]
-        assert [c.done for c in chunks] == [False] * 9 + [True]
-        assert [c.finish_reason for c in chunks if c.finish_reason] == ["stop"]
+    def test_chat_stream_sends_the_tools_in_the_openai_format(self):
+        captured_requests: list[httpx.Request] = []
 
-        usage_chunks = [c for c in chunks if c.input_tokens is not None]
-        assert len(usage_chunks) == 1
-        assert usage_chunks[0].input_tokens == 27
-        assert usage_chunks[0].output_tokens == 8
+        def handler(request: httpx.Request) -> httpx.Response:
+            captured_requests.append(request)
+            return sse_response("data: [DONE]\n\n")
 
-    def test_chat_stream_raises_when_stream_ends_before_done(self):
-        sse_body = (FIXTURE_DIR / "ollama_chat_stream.txt").read_text()
-        truncated_body = "\n\n".join(sse_body.split("\n\n")[:2]) + "\n\n"
+        sut = build_sut(http_client=client_for(handler))
 
-        sut = build_sut(
-            http_client=client_for(lambda request: sse_response(truncated_body)),
-            api_key=None,
+        list(
+            sut.chat_stream(
+                messages=[Message(role=MessageRole.USER, content="Hello!")],
+                tools=[SUM_TOOL],
+            )
         )
 
-        with pytest.raises(LLMError, match="interrupted"):
-            list(
-                sut.chat_stream(
-                    messages=[Message(role=MessageRole.USER, content="Hello!")]
-                )
-            )
+        assert json.loads(captured_requests[0].content)["tools"] == [
+            {
+                "type": "function",
+                "function": {
+                    "name": "sum",
+                    "description": "sum two integers",
+                    "parameters": {"type": "object", "properties": {}},
+                },
+            }
+        ]
 
     def test_chat_stream_raises_when_http_status_error(self):
         sut = build_sut(

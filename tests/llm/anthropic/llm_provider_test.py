@@ -1,3 +1,4 @@
+from collections.abc import Iterable
 from unittest import mock
 
 import anthropic
@@ -7,18 +8,20 @@ from anthropic import omit
 from anthropic.resources.messages import Messages
 from anthropic.types import Message as AnthropicMessage
 from anthropic.types import (
-    MessageDeltaUsage,
     RawContentBlockDeltaEvent,
-    RawMessageDeltaEvent,
-    RawMessageStartEvent,
     RawMessageStopEvent,
     TextBlock,
     TextDelta,
     Usage,
 )
-from anthropic.types.raw_message_delta_event import Delta as RawMessageDelta
 
-from alfred.core.llm import LLMError, Message, MessageRole, ToolSchema
+from alfred.core.llm import (
+    LLMError,
+    Message,
+    MessageRole,
+    StreamChunk,
+    ToolSchema,
+)
 from alfred.llm.anthropic.helpers.request_builder import AnthropicRequestBuilder
 from alfred.llm.anthropic.llm_provider import AnthropicProvider
 
@@ -164,108 +167,98 @@ class TestChat:
             sut.chat(make_valid_input_messages())
 
 
-def fake_stream(events: list) -> mock.MagicMock:
+def fake_stream(events: Iterable) -> mock.MagicMock:
     # The real SDK stream is a context manager that yields events.
     stream = mock.MagicMock()
     stream.__enter__.return_value = iter(events)
     return stream
 
 
-class TestChatStream:
-    def test_chat_stream(self, create_rsp_messages):
-        rsp_messages = [
-            RawMessageStartEvent(
-                type="message_start",
-                message=AnthropicMessage(
-                    id="1",
-                    type="message",
-                    role="assistant",
-                    model="m",
-                    content=[],
-                    usage=Usage(input_tokens=10, output_tokens=0),
-                ),
-            ),
-            RawContentBlockDeltaEvent(
-                index=0,
-                type="content_block_delta",
-                delta=TextDelta(type="text_delta", text="Paris"),
-            ),
-            RawContentBlockDeltaEvent(
-                index=0,
-                type="content_block_delta",
-                delta=TextDelta(type="text_delta", text="About 2.1 million people."),
-            ),
-            RawMessageDeltaEvent(
-                type="message_delta",
-                delta=RawMessageDelta(stop_reason="end_turn"),
-                usage=MessageDeltaUsage(output_tokens=27),
-            ),
-            RawMessageStopEvent(
-                type="message_stop",
-            ),
-        ]
+PARIS_DELTA = RawContentBlockDeltaEvent(
+    index=0,
+    type="content_block_delta",
+    delta=TextDelta(type="text_delta", text="Paris"),
+)
 
-        create_rsp_messages.return_value = fake_stream(rsp_messages)
+
+class TestChatStream:
+    """Tests the request and the SDK errors. `stream_parser_test.py` tests the events."""
+
+    def test_chat_stream(self, create_rsp_messages):
+        create_rsp_messages.return_value = fake_stream(
+            [PARIS_DELTA, RawMessageStopEvent(type="message_stop")]
+        )
         sut = build_sut("my_api_key")
+
         chunks = list(sut.chat_stream(make_valid_input_messages()))
 
-        assert create_rsp_messages.call_args.kwargs["stream"] is True
-        assert (
-            create_rsp_messages.call_args.kwargs["system"]
-            == "you are an helpful assistant named Alfred"
-        )
+        kwargs = create_rsp_messages.call_args.kwargs
+        assert kwargs["stream"] is True
+        assert kwargs["system"] == "you are an helpful assistant named Alfred"
+        assert chunks == [StreamChunk(content="Paris"), StreamChunk(done=True)]
 
-        assert chunks[0].content == ""
-        assert chunks[0].input_tokens == 10
-        assert chunks[0].output_tokens is None
-        assert chunks[0].finish_reason is None
-
-        assert chunks[1].content == "Paris"
-        assert chunks[1].input_tokens is None
-        assert chunks[1].output_tokens is None
-        assert chunks[1].finish_reason is None
-
-        assert chunks[2].content == "About 2.1 million people."
-        assert chunks[2].input_tokens is None
-        assert chunks[2].output_tokens is None
-        assert chunks[2].finish_reason is None
-
-        assert chunks[3].content == ""
-        assert chunks[3].input_tokens is None
-        assert chunks[3].output_tokens == 27
-        assert chunks[3].finish_reason == "end_turn"
-
-    def test_chat_stream_raises_when_stream_ends_before_message_stop(
+    def test_chat_stream_sends_the_tools_in_the_anthropic_format(
         self, create_rsp_messages
     ):
         create_rsp_messages.return_value = fake_stream(
-            [
-                RawContentBlockDeltaEvent(
-                    index=0,
-                    type="content_block_delta",
-                    delta=TextDelta(type="text_delta", text="Paris"),
-                ),
-            ]
+            [RawMessageStopEvent(type="message_stop")]
         )
         sut = build_sut("my_api_key")
 
-        with pytest.raises(LLMError, match="interrupted"):
+        list(sut.chat_stream(make_valid_input_messages(), tools=[SUM_TOOL]))
+
+        assert create_rsp_messages.call_args.kwargs["tools"] == [
+            {
+                "name": "sum",
+                "description": "sum two integers",
+                "input_schema": {"type": "object", "properties": {}},
+            }
+        ]
+
+    @pytest.mark.parametrize("tools", [None, []])
+    def test_chat_stream_omits_tools_when_there_are_none(
+        self, create_rsp_messages, tools
+    ):
+        create_rsp_messages.return_value = fake_stream(
+            [RawMessageStopEvent(type="message_stop")]
+        )
+        sut = build_sut("my_api_key")
+
+        list(sut.chat_stream(make_valid_input_messages(), tools=tools))
+
+        assert create_rsp_messages.call_args.kwargs["tools"] is omit
+
+    def test_chat_stream_raises_when_the_server_is_unreachable(
+        self, create_rsp_messages
+    ):
+        req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        create_rsp_messages.side_effect = anthropic.APIConnectionError(request=req)
+        sut = build_sut("my_api_key")
+
+        with pytest.raises(LLMError, match="The server could not be reached"):
+            list(sut.chat_stream(make_valid_input_messages()))
+
+    def test_chat_stream_raises_when_the_api_returns_an_error(
+        self, create_rsp_messages
+    ):
+        req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+        resp = httpx2.Response(500, json={"error": "boom"}, request=req)
+        create_rsp_messages.side_effect = anthropic.APIStatusError(
+            "boom", response=resp, body=None
+        )
+        sut = build_sut("my_api_key")
+
+        with pytest.raises(LLMError, match=f"{req.url} returned 500: {resp.text}"):
             list(sut.chat_stream(make_valid_input_messages()))
 
     def test_chat_stream_raises_when_connection_drops_mid_stream(
         self, create_rsp_messages
     ):
         def cut_stream():
-            yield RawContentBlockDeltaEvent(
-                index=0,
-                type="content_block_delta",
-                delta=TextDelta(type="text_delta", text="Paris"),
-            )
+            yield PARIS_DELTA
             raise httpx2.RemoteProtocolError("peer closed connection")
 
-        stream = mock.MagicMock()
-        stream.__enter__.return_value = cut_stream()
-        create_rsp_messages.return_value = stream
+        create_rsp_messages.return_value = fake_stream(cut_stream())
         sut = build_sut("my_api_key")
 
         with pytest.raises(LLMError, match="connection was lost"):

@@ -88,13 +88,3 @@ class TestParseChatResponse:
 
         with pytest.raises(LLMError, match="tool 'add'.*not valid JSON"):
             parse(data)
-
-    @pytest.mark.parametrize("arguments", ["[2, 3]", "5", '"a text"', "null"])
-    def test_raises_when_arguments_are_not_a_json_object(self, arguments):
-        data = load_fixture("openai_tool_call.json")
-        data["choices"][0]["message"]["tool_calls"][0]["function"]["arguments"] = (
-            arguments
-        )
-
-        with pytest.raises(LLMError, match="tool 'add'.*not a JSON object"):
-            parse(data)

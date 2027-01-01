@@ -59,8 +59,9 @@ Chat over several turns. Type `/exit` to quit:
 uv run alfred chat
 ```
 
-Both commands print the answer when it's complete. `chat` remembers the earlier
-turns, but it forgets the conversation when you quit.
+`chat` prints the answer while the model writes it, and `ask` prints it when it's
+complete. `chat` remembers the earlier turns, but it forgets the conversation when
+you quit.
 
 ## Tools
 
