@@ -128,6 +128,22 @@ def _warn_turn_removed() -> None:
     )
 
 
+class _StreamPrinter:
+    """Prints streamed text and remembers whether the cursor is in the middle of a line."""
+
+    def __init__(self) -> None:
+        self._line_open = False
+
+    def write(self, text: str) -> None:
+        typer.echo(text, nl=False)
+        self._line_open = not text.endswith("\n")
+
+    def end_line(self) -> None:
+        if self._line_open:
+            typer.echo()
+            self._line_open = False
+
+
 @app.command()
 def chat():
     """Chat with the model over several turns. Type /exit to quit."""
@@ -146,18 +162,21 @@ def chat():
             if message == "/exit":
                 break
 
+            printer = _StreamPrinter()
             try:
                 response = send_message(
                     prompt=message,
                     provider=provider,
                     tool_runner=tool_runner,
                     conversation=conversation,
+                    on_text_delta=printer.write,
                 )
-                typer.echo(response.content)
+                printer.end_line()
                 typer.echo(f"Finish reason: {response.finish_reason}")
                 typer.echo(f"Input tokens: {response.input_tokens}")
                 typer.echo(f"Output tokens: {response.output_tokens}")
             except (AgentStepsExceededError, LLMError) as e:
+                printer.end_line()
                 typer.echo(f"Error: {e}", err=True)
                 _warn_turn_removed()
             except (typer.Abort, typer.Exit):
@@ -166,6 +185,7 @@ def chat():
             except KeyboardInterrupt:
                 raise typer.Abort()
             except Exception:
+                printer.end_line()
                 logger.exception("chat turn failed")
                 typer.echo(
                     "Alfred got a bit confused by an unexpected error.", err=True

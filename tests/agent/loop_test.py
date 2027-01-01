@@ -1,3 +1,5 @@
+from collections.abc import Callable
+
 import pytest
 
 from alfred.agent.confirmation import ConfirmationGate
@@ -51,6 +53,7 @@ def send_question(
     max_steps: int = 10,
     gate: ConfirmationGate | None = None,
     conversation: Conversation | None = None,
+    on_text_delta: Callable[[str], None] | None = None,
 ) -> ChatResponse:
     runner = ToolRunner(
         registry=registry, confirmation_gate=gate or AlwaysApproveGate()
@@ -63,6 +66,7 @@ def send_question(
         tool_runner=runner,
         conversation=conversation,
         max_steps=max_steps,
+        on_text_delta=on_text_delta,
     )
 
 
@@ -189,6 +193,23 @@ class TestSendMessage:
         # The first model call isn't counted: max_steps=2 allows 3 model calls.
         assert provider.call_count == 3
 
+    def test_streams_each_piece_of_text_and_ends_the_line_before_tools(self, registry):
+        provider = ScriptedChatProvider(
+            [
+                tool_calls_response(
+                    tool_call("call_1", "add", a=3, b=4), content="Let me see."
+                ),
+                # No text before this call, so no line to end.
+                tool_calls_response(tool_call("call_2", "add", a=7, b=0)),
+                text_response("It's 7."),
+            ]
+        )
+        received: list[str] = []
+
+        send_question(provider, registry, on_text_delta=received.append)
+
+        assert received == ["Let ", "me ", "see.", "\n", "It's ", "7."]
+
 
 class TestSendMessageHistory:
     @pytest.fixture
@@ -236,19 +257,39 @@ class TestSendMessageHistory:
 
         assert conversation.get_messages() == before
 
-    def test_successful_turn_stays_in_the_history(self, registry, conversation):
+    @pytest.mark.parametrize(
+        "on_text_delta", [None, lambda text: None], ids=["complete", "streamed"]
+    )
+    def test_successful_turn_stays_in_the_history(
+        self, registry, conversation, on_text_delta
+    ):
         before = conversation.get_messages()
-        add_3_4 = tool_call("call_1", "add", a=3, b=4)
+        calls = [
+            tool_call("call_1", "add", a=3, b=4),
+            tool_call("call_2", "add", a=5, b=6),
+        ]
+        answer = ChatResponse(
+            content="7 and 11",
+            finish_reason="end_turn",
+            input_tokens=20,
+            output_tokens=5,
+        )
         provider = ScriptedChatProvider(
-            [tool_calls_response(add_3_4), text_response("7")]
+            [tool_calls_response(*calls, content="Let me see."), answer]
         )
 
-        send_question(provider, registry, conversation=conversation)
+        response = send_question(
+            provider, registry, conversation=conversation, on_text_delta=on_text_delta
+        )
 
+        assert response == answer
         assert conversation.get_messages() == [
             *before,
             Message(role=MessageRole.USER, content=QUESTION),
-            Message(role=MessageRole.ASSISTANT, content="", tool_calls=[add_3_4]),
+            Message(
+                role=MessageRole.ASSISTANT, content="Let me see.", tool_calls=calls
+            ),
             ToolResultMessage(content="7", tool_call_id="call_1"),
-            Message(role=MessageRole.ASSISTANT, content="7"),
+            ToolResultMessage(content="11", tool_call_id="call_2"),
+            Message(role=MessageRole.ASSISTANT, content="7 and 11"),
         ]
