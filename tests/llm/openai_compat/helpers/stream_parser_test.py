@@ -92,6 +92,31 @@ class TestParseStream:
 
         assert next(parse_stream(lines())) == StreamChunk(content="Let me see.")
 
+    def test_text_followed_by_a_tool_call(self):
+        lines = [
+            delta_line({"content": "Let me "}),
+            delta_line({"content": "see."}),
+            tool_call_line('{"expression": "12 * 7"}'),
+            delta_line({}, "tool_calls"),
+            DONE_LINE,
+        ]
+
+        assert list(parse_stream(lines)) == [
+            StreamChunk(content="Let me "),
+            StreamChunk(content="see."),
+            StreamChunk(
+                tool_calls=[
+                    MessageToolCall(
+                        id="call_1",
+                        name="calculate",
+                        arguments={"expression": "12 * 7"},
+                    )
+                ]
+            ),
+            StreamChunk(finish_reason="tool_calls"),
+            StreamChunk(done=True),
+        ]
+
     def test_tool_call_without_arguments(self):
         lines = [tool_call_line(""), delta_line({}, "tool_calls"), DONE_LINE]
 
